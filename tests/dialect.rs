@@ -594,6 +594,9 @@ fn if_pairs() -> Vec<(&'static str, &'static str)> {
         ("if < goto .out", "< goto .out"),
         ("if c goto .out", "c+? goto .out"),
         ("if a?flags == goto .out", "a?flags\n == goto .out"),
+        // A conditional return is the block K65 writes for it.
+        ("if != return\n y++", "!= { return }\n y++"),
+        ("if a?#10 < return_i\n y++", "a?#10\n < { return_i }\n y++"),
         (
             "loop { x++\n if == break } always",
             "{ x++\n == break } always",
@@ -1172,5 +1175,128 @@ fn strict_k65_reports_when_continue_and_unroll() {
             ("K816-E0160", "continue"),
             ("K816-E0160", "unroll")
         ]
+    );
+}
+
+/// `return` and `return_i` after a condition: the 65816 has no conditional
+/// return, so `if COND return` is a branch over the `RTS` — the opposite
+/// branch, as the block `if COND { return }` compiles to — for every
+/// condition a block takes.
+#[test]
+fn a_conditional_return_is_a_branch_over_the_return() {
+    for (jump, native) in [
+        ("if != return\n y++", "beq .e\n rts\n.e:\n y++"),
+        ("if v return\n y++", "bvc .e\n rts\n.e:\n y++"),
+        (
+            "if c | z return\n y++",
+            "bcs .b\n bne .e\n.b:\n rts\n.e:\n y++",
+        ),
+        (
+            "if !c & !z return\n y++",
+            "bcs .e\n beq .e\n rts\n.e:\n y++",
+        ),
+        ("if a?#10 < return\n y++", "a?#10\n bcs .e\n rts\n.e:\n y++"),
+        ("if x-- return\n y++", "x--\n beq .e\n rts\n.e:\n y++"),
+        (
+            "loop { x++\n if == return\n y++ } always",
+            ".t:\n x++\n bne .e\n rts\n.e:\n y++\n goto .t",
+        ),
+    ] {
+        let (codes, lines) = code("unit.kk", &unit(jump));
+        let (native_codes, native_lines) = code("unit.kk", &unit(native));
+        assert_eq!(codes, native_codes, "`{jump}`");
+        assert_eq!(shape(lines), shape(native_lines), "`{jump}` and\n{native}");
+    }
+    // `RTI` pulls the status register, so after a written one the next
+    // label asserts its widths again where K816's anchor does not: the same
+    // bytes, compared with the block they stand for.
+    assert_eq!(
+        code("unit.kk", &unit("if c return_i\n y++")),
+        code("unit.kk", &unit("if c { return_i }\n y++"))
+    );
+    // A `far func` returns with `RTL`, conditionally too.
+    let far = |body: &str| format!("far func work @a8 @i8 {{\n    {body}\n}}\n");
+    assert_eq!(
+        shape(code("unit.kk", &far("if c return\n y++")).1),
+        shape(code("unit.kk", &far("bcc .e\n rtl\n.e:\n y++")).1)
+    );
+}
+
+/// What the block form of a conditional return is told, its jump form is:
+/// a `<=` costs its two branches (`K816-W0157`), and a return at another
+/// width than the function's others is `K816-E0119`, whichever it is
+/// spelled.
+#[test]
+fn a_conditional_return_is_told_what_its_block_is() {
+    for (jump, block) in [
+        ("if <= return\n y++", "if <= { return }\n y++"),
+        (
+            "@a16 { a = #1\n if != return }\n y++",
+            "@a16 { a = #1\n if != { return } }\n y++",
+        ),
+    ] {
+        assert_eq!(
+            fixed("unit.kk", &unit(jump)).0,
+            fixed("unit.kk", &unit(block)).0,
+            "`{jump}`"
+        );
+        assert!(!fixed("unit.kk", &unit(jump)).0.is_empty(), "`{jump}`");
+    }
+}
+
+/// A bare `!= return` is K65's conditional with a jump K65 does not have:
+/// a K816 source refuses it for its missing `if` alone, and a `.k65` source
+/// accepts it as an addition, as it does `continue`. It used to be read as
+/// `!=` missing its `repeat`, with a fix that inserted one.
+#[test]
+fn a_bare_conditional_return_is_k65s_conditional_with_an_added_jump() {
+    for (bare, written) in [
+        ("!= return\n y++", "if != return\n y++"),
+        ("c+? return_i\n y++", "if c return_i\n y++"),
+    ] {
+        let (codes, repaired) = fixed("unit.kk", &unit(bare));
+        // `c+?`'s sign is refused too, and fixed by the `if`'s edit.
+        assert!(codes.contains(&"K816-K65-0011"), "`{bare}`: {codes:?}");
+        assert!(!codes.contains(&"K816-E0002"), "`{bare}`: {codes:?}");
+        assert_eq!(repaired, unit(written), "`{bare}`");
+        assert_eq!(
+            code("unit.k65", &unit(bare)),
+            code("unit.kk", &unit(written)),
+            "`{bare}` in a .k65"
+        );
+    }
+}
+
+/// `--strict-k65` reports a conditional return at its `return`, beside the
+/// `if` a `.k65` refuses anyway.
+#[test]
+fn strict_k65_reports_a_conditional_return() {
+    let source = "func work {\n    != return\n    c+? return_i\n    x++\n}\n";
+    let mut map = SourceMap::new();
+    let file = map.add_file("unit.k65", source);
+    let plain = compile_to_ca65(&map, file, &Options::default());
+    assert_eq!(plain.diagnostics, vec![]);
+    let strict = compile_to_ca65(
+        &map,
+        file,
+        &Options {
+            strict_k65: true,
+            ..Default::default()
+        },
+    );
+    let carets: Vec<_> = strict
+        .diagnostics
+        .iter()
+        .map(|diagnostic| {
+            let span = diagnostic.primary.span;
+            (
+                diagnostic.code.as_str(),
+                &source[span.start as usize..span.end as usize],
+            )
+        })
+        .collect();
+    assert_eq!(
+        carets,
+        [("K816-E0160", "return"), ("K816-E0160", "return_i")]
     );
 }

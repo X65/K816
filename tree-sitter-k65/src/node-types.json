@@ -1366,6 +1366,10 @@
           {
             "type": "repeat_statement",
             "named": true
+          },
+          {
+            "type": "return_statement",
+            "named": true
           }
         ]
       }
@@ -5266,6 +5270,10 @@
           },
           {
             "type": "repeat_statement",
+            "named": true
+          },
+          {
+            "type": "return_statement",
             "named": true
           }
         ]

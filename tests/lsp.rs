@@ -3659,6 +3659,39 @@ fn a_hover_on_a_chained_if_names_every_branch() {
     }
 }
 
+/// A conditional return is a branch over the return, and its hover says so:
+/// the instruction that skips the `RTS`, and for a chain where each
+/// element's branch lands.
+#[test]
+fn a_hover_on_a_conditional_return_names_the_branch_over_it() {
+    const SOURCE: &str = "func f @a8 @i8 {\n    if != return\n    if c | z return_i\n    x++\n}\n";
+    let mut workspace = Workspace::new();
+    workspace.update("file:///return.kk", SOURCE);
+    let analysis = workspace.analyze();
+    let file = workspace.file("file:///return.kk").expect("open");
+    let hover = |nth: usize| {
+        let offset = SOURCE.match_indices("if ").nth(nth).expect("an if").0 as u32;
+        k816::lsp::hover::hover(&analysis, file, offset)
+            .expect("a hover")
+            .markdown
+    };
+    let first = hover(0);
+    for phrase in [
+        "`if !=` returns when the condition holds",
+        "skips the return with `BEQ`",
+    ] {
+        assert!(first.contains(phrase), "no `{phrase}` in\n{first}");
+    }
+    let second = hover(1);
+    for phrase in [
+        "`if c | z` returns: when any condition holds",
+        "`c`: `BCS` to the return",
+        "`z`: `BNE` past the return",
+    ] {
+        assert!(second.contains(phrase), "no `{phrase}` in\n{second}");
+    }
+}
+
 /// `when`, `continue` and `unroll` say on their keyword what they do: what a
 /// `when` compares and costs, where `continue` goes, how many copies an
 /// `unroll` writes (`plans/18-conditions.md`).

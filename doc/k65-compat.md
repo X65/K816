@@ -139,6 +139,11 @@ additions: a `.k65` accepts them with the meaning they have in K816 (a
 dialect, as in `a?4`), and `--strict-k65` reports each (`k816-when`,
 `k816-continue`, `k816-unroll`).
 
+A conditional return is one too: `!= return` is K65's conditional jump with
+a jump the original's `BranchOp` does not take, and a `.k65` accepts it and
+`--strict-k65` reports it (`k816-conditional-return`). It is the block
+`!= { return }`, which is what K65 writes for it.
+
 K65 compatibility is kept for bootstrapping and as a baseline, and will
 eventually be dropped (`plans/14-readable-hla.md` decision 11). The
 manifest's `k816-dialect` row is this section.

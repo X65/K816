@@ -32,7 +32,7 @@ why — either in its own `fixture.txt` or in `REFUSALS`.
 
 | | count |
 |---|---|
-| emitted sections | 307 |
+| emitted sections | 309 |
 | of those, declaring an output | 5 |
 | `inline` sections (no exit to seed) | 15 |
 | of those, declaring an output | 7 |

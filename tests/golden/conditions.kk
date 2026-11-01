@@ -1,5 +1,5 @@
 // Sub-plan S fixture: flag chains, a step in a condition's slot, `continue`,
-// `when` and `unroll`.
+// `when` and `unroll`; and a conditional return.
 // `conditions-native.kk` beside it is the same program with the branches
 // and labels written out, and the two link to the same bytes
 // (`tests/compile.rs`).
@@ -61,6 +61,16 @@ func continued @a8 @i8 {
         a = mem
         continue
     } never
+}
+
+// A conditional return is a branch over the return, the opposite branch, as
+// the block `if == { return }` is: the 65816 has no conditional return.
+func returning @a8 @i8 {
+    a = mem
+    if == return
+    if c | z return
+    if a?#10 < return
+    y++
 }
 
 // A later element's immediate is sized at the width in force there.

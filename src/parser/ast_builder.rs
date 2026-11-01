@@ -716,14 +716,7 @@ impl AstBuilder<'_> {
                     StatementKind::Hla(HlaStatement::Break),
                     self.span(child),
                 )),
-                "return_statement" => statements.push(Statement::new(
-                    StatementKind::Return(if self.text(child) == "return_i" {
-                        ReturnKind::Interrupt
-                    } else {
-                        ReturnKind::Subroutine
-                    }),
-                    self.span(child),
-                )),
+                "return_statement" => statements.push(self.return_statement(child)),
                 "width_block" => {
                     let width = self.width_annotations(child);
                     let body = match child.child_by_field_name("body") {
@@ -1771,6 +1764,7 @@ impl AstBuilder<'_> {
                 compare: None,
                 chained,
                 arm: None,
+                returns: false,
             }),
             self.span(node),
         )
@@ -1930,6 +1924,7 @@ impl AstBuilder<'_> {
                     keyword: None,
                     compare: Some(first),
                     chained: false,
+                    returns: false,
                     arm: Some(WhenArm {
                         keyword,
                         register: register.clone(),
@@ -1983,7 +1978,21 @@ impl AstBuilder<'_> {
         // From the first condition on: the compare before it has a statement
         // of its own, and two statements must not claim the same text.
         let span = Span::new(whole.file, condition.span.start, whole.end);
-        if node.child_by_field_name("jump").is_some() {
+        if let Some(body) = self.returned(node) {
+            statements.push(Statement::new(
+                StatementKind::Conditional(ConditionalBlock {
+                    condition,
+                    body,
+                    otherwise: None,
+                    keyword,
+                    compare,
+                    chained: false,
+                    arm: None,
+                    returns: true,
+                }),
+                span,
+            ));
+        } else if node.child_by_field_name("jump").is_some() {
             let jump = self.jump(node, span);
             statements.push(Statement::new(
                 StatementKind::ConditionalJump(ConditionalJump {
@@ -2005,6 +2014,7 @@ impl AstBuilder<'_> {
                     compare,
                     chained,
                     arm: None,
+                    returns: false,
                 }),
                 span,
             ));
@@ -2015,6 +2025,21 @@ impl AstBuilder<'_> {
     fn conditional_jump(&mut self, node: Node<'_>) -> Statement {
         let span = self.span(node);
         let condition = self.branch_condition(node.child_by_field_name("condition"), node);
+        if let Some(body) = self.returned(node) {
+            return Statement::new(
+                StatementKind::Conditional(ConditionalBlock {
+                    condition: ConditionChain::single(condition),
+                    body,
+                    otherwise: None,
+                    keyword: None,
+                    compare: None,
+                    chained: false,
+                    arm: None,
+                    returns: true,
+                }),
+                span,
+            );
+        }
         let jump = self.jump(node, span);
         Statement::new(
             StatementKind::ConditionalJump(ConditionalJump {
@@ -2024,6 +2049,30 @@ impl AstBuilder<'_> {
                 compare: None,
             }),
             span,
+        )
+    }
+
+    /// `if != return`'s `return`, as the block `if != { return }` would
+    /// have: the 65816 has no conditional return, so the jump is a branch
+    /// over the `RTS` and the conditional a block (`ConditionalBlock::returns`).
+    fn returned(&mut self, node: Node<'_>) -> Option<Block> {
+        let jump = node
+            .child_by_field_name("jump")
+            .filter(|jump| jump.kind() == "return_statement")?;
+        Some(Block {
+            statements: vec![self.return_statement(jump)],
+            span: self.span(jump),
+        })
+    }
+
+    fn return_statement(&mut self, node: Node<'_>) -> Statement {
+        Statement::new(
+            StatementKind::Return(if self.text(node) == "return_i" {
+                ReturnKind::Interrupt
+            } else {
+                ReturnKind::Subroutine
+            }),
+            self.span(node),
         )
     }
 

@@ -83,6 +83,23 @@ func continued @a8 @i8 {
 .end3:
 }
 
+func returning @a8 @i8 {
+    a = mem
+    bne .past1
+    return
+.past1:
+    bcs .ret2
+    bne .past2
+.ret2:
+    return
+.past2:
+    a?#10
+    bcs .past3
+    return
+.past3:
+    y++
+}
+
 func wide @a16 @i8 {
     a = mem
     cmp #10

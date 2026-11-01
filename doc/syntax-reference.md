@@ -4045,7 +4045,7 @@ Condition|Flag test|Taken by|A block skips with
 A condition goes in three places, and in each the thing happens when the condition holds:
 
 - after `if`, before a block — `if >= { x++ }` runs `x++` when A >= 10, and K816 skips the block with the opposite branch, the last column;
-- after `if`, before a jump — `if < goto done`, `if < break`, `if != repeat` are taken when it holds;
+- after `if`, before a jump — `if < goto done`, `if < break`, `if != repeat`, `if == return` are taken when it holds;
 - after a loop's `while` — `loop { x-- } while !=` repeats while it holds.
 
 `if` says where the test begins. K65 writes the condition alone in front of the block or the jump, which a `.k65` source keeps and a K816 one refuses with a fix that inserts the `if` (`K816-K65-0011`, [K65's Spellings](#k65s-spellings)). The two compile to the same bytes. A hover on `if` names the branch it compiles to.
@@ -4091,6 +4091,21 @@ func work @a8 @i8 {
 done:
 }
 ```
+
+### Conditional Returns
+
+`return` and `return_i` are jumps too. The 65816 has no conditional return, so `if == return` is the block `if == { return }`: the opposite branch over the `RTS` (or the `RTI`, or a `far func`'s `RTL`), three bytes, and any condition a block takes.
+
+```k65
+func work @a8 @i8 {
+  a?10
+  if < return           // BCS over the RTS
+  if c | z return       // BCS to the RTS, BNE past it
+  x++
+}
+```
+
+A return at a width the function's other returns do not leave at is `K816-E0119`, as it is in a block. When an `RTS` is already within a branch's reach, `if < goto out` to a label before it is one branch, two bytes. K65 has no conditional return: a `.k65` source accepts `< return` as an addition, and `--strict-k65` reports it.
 
 ### Loops
 

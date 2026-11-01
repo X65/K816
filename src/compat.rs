@@ -586,6 +586,7 @@ pub const MANIFEST: &[ManifestRow] = &[
     row("k816-condition-compare", K816Extension, Rejects),
     row("k816-condition-chain", K816Extension, Rejects),
     row("k816-continue", K816Extension, Rejects),
+    row("k816-conditional-return", K816Extension, Rejects),
     row("k816-when", K816Extension, Rejects),
     row("k816-unroll", K816Extension, Rejects),
     row("k816-bare-flag-test", K816Extension, Rejects),
@@ -827,6 +828,11 @@ const REPORTED: &[Reported] = &[
         instead: Some(
             "K65 has `repeat`, which goes to the top of the loop rather than to its test",
         ),
+    },
+    Reported {
+        id: "k816-conditional-return",
+        what: "a conditional `return`",
+        instead: Some("K65 writes the block it compiles to: `!= { return }`"),
     },
     Reported {
         id: "k816-unroll",
@@ -1203,6 +1209,9 @@ impl StrictWalk<'_> {
             }
             StatementKind::Conditional(conditional) => {
                 self.spelled_if(conditional.keyword, conditional.compare);
+                if conditional.returns {
+                    self.mark("k816-conditional-return", conditional.body.span);
+                }
                 self.chain(&conditional.condition);
                 self.block(&conditional.body);
                 if let Some(otherwise) = &conditional.otherwise {

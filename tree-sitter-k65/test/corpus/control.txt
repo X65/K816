@@ -1324,3 +1324,46 @@ func main {
         body: (block
           (native_instruction
             mnemonic: (mnemonic)))))))
+
+================================================================================
+A conditional return, after if and bare, and a postfix loop before return
+================================================================================
+
+func main {
+  if != return
+  if c | z return_i
+  != return
+  { x++ } !=
+  return
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (func_declaration
+    name: (identifier)
+    body: (block
+      (if_statement
+        condition: (condition_chain
+          element: (chain_element
+            condition: (branch_condition)))
+        jump: (return_statement))
+      (if_statement
+        condition: (condition_chain
+          element: (chain_element
+            condition: (flag_condition
+              flag: (identifier)))
+          operator: (chain_operator)
+          element: (chain_element
+            condition: (flag_condition
+              flag: (identifier))))
+        jump: (return_statement))
+      (conditional_jump
+        condition: (branch_condition)
+        jump: (return_statement))
+      (postfix_loop
+        body: (block
+          (hla_step
+            target: (register)))
+        condition: (branch_condition))
+      (return_statement))))

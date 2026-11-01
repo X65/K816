@@ -184,7 +184,8 @@ impl Checker<'_> {
                 if k816 {
                     self.chain(&conditional.condition, conditional.keyword.is_some());
                     if conditional.keyword.is_none() {
-                        self.bare_condition(&conditional.condition, "block");
+                        let guarded = if conditional.returns { "jump" } else { "block" };
+                        self.bare_condition(&conditional.condition, guarded);
                     }
                 } else {
                     self.k65_chain_conditions(&conditional.condition);

@@ -141,7 +141,7 @@ A malformed conditional recovers
 
 func f {
   >=
-  return
+  nop
 }
 
 --------------------------------------------------------------------------------
@@ -152,7 +152,8 @@ func f {
     body: (block
       (ERROR
         (branch_condition))
-      (return_statement))))
+      (native_instruction
+        mnemonic: (mnemonic)))))
 
 ================================================================================
 A malformed evaluator bracket recovers

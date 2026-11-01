@@ -13,8 +13,8 @@
 # Hashes are FNV-1a/64 over the raw file bytes.
 
 tree-sitter-cli = 0.26
-grammar.js = 1ac69ec9138d20a0
-src/parser.c = 96d064b483ecb3e3
-src/grammar.json = 2135e56b24ac3ec7
-src/node-types.json = 5f0bfdbcc69b5b35
+grammar.js = ee45459c8128c314
+src/parser.c = 61d676dc981aa97d
+src/grammar.json = f0b62989c8e57228
+src/node-types.json = b011205a00658cf1
 src/scanner.c = 4728e852d9fd1b2c

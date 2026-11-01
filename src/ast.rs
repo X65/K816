@@ -552,6 +552,11 @@ pub struct ConditionalBlock {
     /// The `when` arm this conditional was built from, or `None` for one
     /// written as such.
     pub arm: Option<WhenArm>,
+    /// Written `if != return`: a jump, whose `body` is the `return` alone
+    /// and has no braces in the source. The 65816 has no conditional return,
+    /// so the builder makes it the block it costs — a branch over the `RTS`
+    /// — and nothing after the spelling rules can tell the two apart.
+    pub returns: bool,
 }
 
 /// `unroll 4 { … }`: the block written out N times, with no counter, jump or

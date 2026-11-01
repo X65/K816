@@ -1009,12 +1009,17 @@ export default grammar({
     conditional_jump: $ =>
       seq(field('condition', $.branch_condition), field('jump', $._jump)),
 
+    // `return` and `return_i` too: the 65816 has no conditional return, so
+    // the builder makes `if != return` the `if != { return }` it costs, a
+    // branch over the `RTS`. K65 has no such form, which `src/spelling.rs`
+    // refuses in a `.k65` source.
     _jump: $ =>
       choice(
         $.goto_statement,
         $.break_statement,
         $.repeat_statement,
         $.continue_statement,
+        $.return_statement,
       ),
 
     // `{ ... } !=`, `{ ... } always`, `{ ... } never`, and the `nocross`

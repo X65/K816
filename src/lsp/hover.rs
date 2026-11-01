@@ -178,13 +178,20 @@ fn keyword_hover(context: &Context<'_>) -> Option<Hover> {
 fn if_hover(context: &Context<'_>) -> Option<Hover> {
     use crate::hla::{BranchPlan, BranchSense, branch};
     let statement = context.conditional_at_if()?;
+    // What a skipping branch goes over: `if != return` is a block too.
+    let skipped = match &statement.kind {
+        StatementKind::Conditional(conditional) if conditional.returns => "return",
+        _ => "block",
+    };
     let (keyword, chain, compare, sense, what) = match &statement.kind {
         StatementKind::Conditional(conditional) => (
             conditional.keyword?,
             &conditional.condition,
             conditional.compare,
             BranchSense::Skip,
-            if conditional.otherwise.is_some() {
+            if conditional.returns {
+                "returns when the condition holds"
+            } else if conditional.otherwise.is_some() {
                 "runs its block when the condition holds and the `else` block otherwise"
             } else {
                 "runs its block when the condition holds"
@@ -233,8 +240,8 @@ fn if_hover(context: &Context<'_>) -> Option<Hover> {
                 );
             }
             let verb = match sense {
-                BranchSense::Skip => "skips the block with",
-                BranchSense::Take => "branches with",
+                BranchSense::Skip => format!("skips the {skipped} with"),
+                BranchSense::Take => "branches with".to_owned(),
             };
             let _ = writeln!(
                 out,
@@ -268,12 +275,22 @@ fn if_hover(context: &Context<'_>) -> Option<Hover> {
             for (index, element) in chain.elements.iter().enumerate() {
                 use crate::ast::ChainOperator::{All, Any};
                 let (element_sense, lands) = match (operator, sense, index < last) {
-                    (Any, BranchSense::Skip, true) => (BranchSense::Take, "to the block"),
-                    (Any, BranchSense::Skip, false) => (BranchSense::Skip, "past the block"),
-                    (All, BranchSense::Skip, _) => (BranchSense::Skip, "past the block"),
-                    (Any, BranchSense::Take, _) => (BranchSense::Take, "to the target"),
-                    (All, BranchSense::Take, true) => (BranchSense::Skip, "over the last branch"),
-                    (All, BranchSense::Take, false) => (BranchSense::Take, "to the target"),
+                    (Any, BranchSense::Skip, true) => {
+                        (BranchSense::Take, format!("to the {skipped}"))
+                    }
+                    (Any, BranchSense::Skip, false) => {
+                        (BranchSense::Skip, format!("past the {skipped}"))
+                    }
+                    (All, BranchSense::Skip, _) => {
+                        (BranchSense::Skip, format!("past the {skipped}"))
+                    }
+                    (Any, BranchSense::Take, _) => (BranchSense::Take, "to the target".to_owned()),
+                    (All, BranchSense::Take, true) => {
+                        (BranchSense::Skip, "over the last branch".to_owned())
+                    }
+                    (All, BranchSense::Take, false) => {
+                        (BranchSense::Take, "to the target".to_owned())
+                    }
                 };
                 let slot = if element.slot.is_some() || (index == 0 && compare.is_some()) {
                     " after its own compare or step"

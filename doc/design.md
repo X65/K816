@@ -457,7 +457,7 @@ The sequence above is a *reading* order. **The runtime order is the one
 `implementation.md` phase 9 fixes**, which wins over this document (§2 of the
 master plan), and it runs the mode passes first so that folding sees single-bit
 masks fresh from lowering. One entry is missing from both lists: after every
-byte-removing pass — passes 9 and 10 included — a branch the lowering stage
+byte-removing pass — passes 9 to 11 included — a branch the lowering stage
 emitted in its long form because it could not prove the short one reached may
 now reach, and putting it back is the last pass of all.
 
@@ -499,6 +499,19 @@ and 10, and each changed shape on the way:
 Both remove bytes, so both run **before** branch shrinking rather than after
 it: shrinking measures distances, and a distance taken before those bytes are
 gone is a branch left in its long form for no reason.
+
+**A branch over a return goes to a return in reach** (pass 11, added with
+`if != return`). The 65816 has no conditional return, so a branch over an
+`RTS` is how one is spelled; where another return of the same kind is within
+a branch's reach, the source condition taken to it is a byte shorter and the
+skipped return goes. The justification is that a return is the same wherever
+it stands: it reads no width and no register, and it is the last thing the
+function does. The pass is K816's own rather than a legacy rule, and it keeps
+the origin rule the others keep — only the branch a condition lowered to and
+a `return` or an implicit one move, never a written `rts` or branch — and
+sends every other edge into the skipped return to the same one, so a chain's
+earlier elements follow. It removes bytes, so it runs before shrinking, and a
+branch it leaves falling through to its target it removes itself.
 
 Branch shrinking has two halves, in one fixpoint. One puts a long-form branch
 back into its short form once the distance fits. The other is the user's rule

@@ -1,4 +1,4 @@
-// Pass 11 swaps a JMP for the BRA that reaches the same place, and only a
+// Pass 12 swaps a JMP for the BRA that reaches the same place, and only a
 // jump K816 wrote. `structured` and `manual` are one loop: in the first, the
 // back edge of `loop { } always` and the jump over the `else` are lowered to
 // JMP, and the optimizer shortens both to BRA; in the second, the loop is

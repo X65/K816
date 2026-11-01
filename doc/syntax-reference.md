@@ -4099,13 +4099,13 @@ done:
 ```k65
 func work @a8 @i8 {
   a?10
-  if < return           // BCS over the RTS
+  if < return           // BCS over the RTS, or BCC to a return in reach
   if c | z return       // BCS to the RTS, BNE past it
   x++
 }
 ```
 
-A return at a width the function's other returns do not leave at is `K816-E0119`, as it is in a block. When an `RTS` is already within a branch's reach, `if < goto out` to a label before it is one branch, two bytes. K65 has no conditional return: a `.k65` source accepts `< return` as an addition, and `--strict-k65` reports it.
+A return at a width the function's other returns do not leave at is `K816-E0119`, as it is in a block. Where another return of the same kind is already within a branch's reach, the optimizer takes the source condition to it instead — `if < return` is then one `BCC`, two bytes — and the skipped return goes. The block form gets the same; a written branch is never sent elsewhere, and a written `rts` is never removed, though one may be branched to. `--no-opt` keeps the branch over the return. K65 has no conditional return: a `.k65` source accepts `< return` as an addition, and `--strict-k65` reports it.
 
 ### Loops
 

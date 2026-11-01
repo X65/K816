@@ -64,7 +64,8 @@ func continued @a8 @i8 {
 }
 
 // A conditional return is a branch over the return, the opposite branch, as
-// the block `if == { return }` is: the 65816 has no conditional return.
+// the block `if == { return }` is: the 65816 has no conditional return. Pass
+// 11 sends each to the function's own return, which every one reaches.
 func returning @a8 @i8 {
     a = mem
     if == return

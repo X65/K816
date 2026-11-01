@@ -94,7 +94,10 @@ pub enum Pass {
     /// 10 — remove a return that another return, immediately above it,
     /// already made.
     CollapseDuplicateReturns,
-    /// 11 — shrink a long-form branch E emitted conservatively, and a `JMP`
+    /// 11 — send a branch over a return to a return of the same kind already
+    /// in reach, and remove the return it skipped.
+    BranchToReturn,
+    /// 12 — shrink a long-form branch E emitted conservatively, and a `JMP`
     /// whose target a `BRA` reaches, once the byte-removing passes have run
     /// and the distance is known. One fixpoint for both: each shrink brings
     /// every other target that spans it closer.
@@ -102,7 +105,7 @@ pub enum Pass {
     /// Last, because it measures distances and every pass above it removes
     /// bytes — which is a constraint on the sequence rather than a position
     /// in it: a pass added later that removes bytes goes *above* this one.
-    /// `plans/implementation.md` phase 9 numbers it 11 and says so;
+    /// `plans/implementation.md` phase 9 numbers it 12 and says so;
     /// `plans/06-compatibility.md` §9 had put passes 9 and 10 "after F's
     /// eight", which taken literally is after this one (`postmortem.md`
     /// §G.13.1).
@@ -122,6 +125,7 @@ impl Pass {
             Self::Unreachable => "unreachable",
             Self::RemoveBranchToNextLabel => "remove-branch-to-next-label",
             Self::CollapseDuplicateReturns => "collapse-duplicate-returns",
+            Self::BranchToReturn => "branch-to-return",
             Self::ShrinkBranches => "shrink-branches",
         }
     }
@@ -323,6 +327,7 @@ fn run_passes(program: &mut KProgram, context: &Context<'_>, live_out: LiveOut) 
         remove_unreachable(&unit, &mut function.ops, &mut log);
         remove_branches_to_the_next_label(&unit, &mut function.ops, &mut log);
         collapse_duplicate_returns(&unit, &mut function.ops, &mut log);
+        branch_to_returns(&unit, &mut function.ops, &mut log);
         shrink_branches(&unit, &mut function.ops, &mut log);
     }
     log
@@ -2879,8 +2884,284 @@ fn collapse_duplicate_returns(unit: &Unit<'_>, ops: &mut Vec<KOp>, log: &mut Opt
 }
 
 // ---------------------------------------------------------------------------
-// Branch shrinking
+// Branches to a return
 // ---------------------------------------------------------------------------
+
+/// Sends a branch over a return to a return of the same kind already in
+/// reach, and removes the return it skipped.
+///
+/// The 65816 has no conditional return, so `if != return` lowers to the
+/// opposite branch over an `RTS`: three bytes. When another `RTS` is within a
+/// branch's reach, the branch the source condition names, taken to it, is
+/// two. The justification is that a return is the same wherever it stands: it
+/// reads no width and no register, and it is the last thing the function
+/// does, so control arriving at either leaves in the state it arrived with.
+/// The mnemonics must match, as for [`collapse_duplicate_returns`].
+///
+/// Only what K816 wrote moves. The branch is one a condition lowered to, and
+/// the return it skipped a `return` or an implicit one — never a written
+/// `rts`, which a native instruction means exactly (the user: "This should
+/// never happen for native syntax"). The return reached may be any, a written
+/// one included: it is not changed, only branched to.
+///
+/// Every other edge into the skipped return arrives at an anchor above it,
+/// from a branch or a jump K816 wrote — the earlier elements of a chain — and
+/// each is sent to the same return, so the skipped one can go. A label lets in
+/// an edge no stream can see, and refuses the rewrite. Every relative branch
+/// to the new target must reach it by the upper bound branch shrinking uses,
+/// and removing a byte only brings others closer. A branch the rewrite leaves
+/// falling through to its target is removed here, which is pass 9's rule
+/// taken by the pass that opened it (`optimize`'s module note).
+fn branch_to_returns(unit: &Unit<'_>, ops: &mut Vec<KOp>, log: &mut OptimizationLog) {
+    loop {
+        let flow = Flow::build(ops, unit);
+        let Some((rewritten, changes)) =
+            (0..ops.len()).find_map(|index| shared_return(unit.function, ops, &flow, index))
+        else {
+            return;
+        };
+        log.changes.extend(changes);
+        *ops = rewritten;
+    }
+}
+
+const BRANCH_TO_RETURN: &str = "a return of the same kind is within a branch's reach, so the \
+     branch takes the source condition to it instead of skipping this one; a return reads no \
+     width and no register, and every edge into this one now arrives there";
+
+const FOLLOWS_THE_RETURN: &str = "the return this transfer landed on is gone, and a return of \
+     the same kind does what it did";
+
+const FALLS_THROUGH: &str =
+    "the target is the next label, which control reaches by falling through";
+
+/// A return [`branch_to_returns`] may remove, and the transfers into it.
+struct Skipped {
+    function: SymbolId,
+    /// The return.
+    index: usize,
+    /// The branch over it, and its inverse: the source condition.
+    skip: usize,
+    taken: Mnemonic,
+    /// Where the branch over it lands.
+    past: AnchorId,
+    /// The transfers that land on the anchors between the two.
+    arriving: Vec<usize>,
+}
+
+/// The rewrite of the return at `index`, when it may be made: the stream it
+/// leaves, and the changes it makes.
+fn shared_return(
+    function: SymbolId,
+    ops: &[KOp],
+    flow: &Flow,
+    index: usize,
+) -> Option<(Vec<KOp>, Vec<Change>)> {
+    let mnemonic = return_mnemonic(&ops[index])?;
+    if ops[index].origin == Origin::User {
+        return None;
+    }
+    // The anchors other edges land on, and the branch above them that skips
+    // the return.
+    let mut skip = index.checked_sub(1)?;
+    while is_landing_site(&ops[skip]) {
+        skip = skip.checked_sub(1)?;
+    }
+    // A label lets in an edge no stream shows, and would go with the return.
+    // Lowering puts a mode assumption after every label it can reach, which
+    // ends the walk above first; this is the rule, and that is the shape.
+    let landings: Vec<AnchorId> = ops[skip + 1..index]
+        .iter()
+        .map(|op| match op.kind {
+            KOpKind::Anchor(anchor) => Some(anchor),
+            _ => None,
+        })
+        .collect::<Option<_>>()?;
+    let KOpKind::Instruction(branch) = &ops[skip].kind else {
+        return None;
+    };
+    if branch.mode != crate::isa::AddressingMode::Relative {
+        return None;
+    }
+    // An anchor is what K816 names. A branch the source wrote names a label;
+    // the one written operation with an anchor is the guard of a branch
+    // widened out of reach, and its anchor is below a `jmp`, not a return.
+    let Some(Operand::Anchor(past)) = branch.operand else {
+        return None;
+    };
+    let taken = crate::lower::inverse_branch(branch.mnemonic)?;
+    // It skips the return and nothing else.
+    if !ops[index + 1..]
+        .iter()
+        .take_while(|op| is_landing_site(op))
+        .any(|op| op.kind == KOpKind::Anchor(past))
+    {
+        return None;
+    }
+    let arriving: Vec<usize> = (0..ops.len())
+        .filter(|&at| {
+            landings
+                .iter()
+                .any(|anchor| names_anchor(&ops[at], *anchor))
+        })
+        .collect();
+    // Nothing a `nocross` run measured changes.
+    if (skip..=index)
+        .chain(arriving.iter().copied())
+        .any(|at| flow.frozen[at])
+    {
+        return None;
+    }
+    // Any return in reach gives the same bytes, so the first one does.
+    let targets: Vec<usize> = (0..ops.len())
+        .filter(|&at| at != index && return_mnemonic(&ops[at]) == Some(mnemonic))
+        .collect();
+    let skipped = Skipped {
+        function,
+        index,
+        skip,
+        taken,
+        past,
+        arriving,
+    };
+    targets
+        .into_iter()
+        .find_map(|target| redirected(ops, &skipped, target))
+}
+
+/// Whether `op` is an instruction naming `anchor`.
+fn names_anchor(op: &KOp, anchor: AnchorId) -> bool {
+    matches!(&op.kind, KOpKind::Instruction(instruction)
+        if instruction.operand == Some(Operand::Anchor(anchor)))
+}
+
+/// The stream with the skipping branch taken to the return at `target`, the
+/// arriving transfers sent there too, and the skipped return and its landings
+/// removed — when every relative branch to the target reaches it.
+fn redirected(ops: &[KOp], skipped: &Skipped, target: usize) -> Option<(Vec<KOp>, Vec<Change>)> {
+    let Skipped {
+        function,
+        index,
+        skip,
+        taken,
+        past,
+        ref arriving,
+        ..
+    } = *skipped;
+    // Land on the anchor already above the target, or on a new one.
+    let (anchor, fresh) = match target.checked_sub(1).map(|above| &ops[above].kind) {
+        Some(KOpKind::Anchor(anchor)) => (*anchor, false),
+        _ => {
+            let next = ops
+                .iter()
+                .filter_map(|op| match op.kind {
+                    KOpKind::Anchor(anchor) => Some(anchor.index() + 1),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0);
+            (AnchorId::new(next), true)
+        }
+    };
+    let retarget = |op: &KOp| {
+        let mut op = op.clone();
+        if let KOpKind::Instruction(instruction) = &mut op.kind {
+            instruction.operand = Some(Operand::Anchor(anchor));
+        }
+        op
+    };
+    let mut changes = Vec::new();
+    let mut taken_op = ops[skip].clone();
+    taken_op.kind = KOpKind::Instruction(crate::op::Instruction::new(
+        taken,
+        crate::isa::AddressingMode::Relative,
+        Some(Operand::Anchor(anchor)),
+    ));
+    taken_op.reason = Some(Reason::SharedReturn);
+    changes.push(Change {
+        pass: Pass::BranchToReturn,
+        site: Site {
+            function,
+            index: skip,
+        },
+        before: ops[skip..=index].to_vec(),
+        after: vec![taken_op.clone()],
+        witness: Some(ops[target].clone()),
+        justification: String::from(BRANCH_TO_RETURN),
+    });
+    let mut candidate = Vec::with_capacity(ops.len() + 1);
+    for (at, op) in ops.iter().enumerate() {
+        if at == target && fresh {
+            let mut landing = op.clone();
+            landing.kind = KOpKind::Anchor(anchor);
+            landing.origin = Origin::CompilerGenerated;
+            landing.reason = None;
+            candidate.push(landing);
+        }
+        if at == skip {
+            candidate.push(taken_op.clone());
+        } else if at > skip && at <= index {
+            // The anchors the arriving edges landed on, and the return.
+        } else if arriving.contains(&at) {
+            let sent = retarget(op);
+            changes.push(Change {
+                pass: Pass::BranchToReturn,
+                site: Site {
+                    function,
+                    index: at,
+                },
+                before: vec![op.clone()],
+                after: vec![sent.clone()],
+                witness: Some(ops[target].clone()),
+                justification: String::from(FOLLOWS_THE_RETURN),
+            });
+            candidate.push(sent);
+        } else {
+            candidate.push(op.clone());
+        }
+    }
+    // A transfer to the target with nothing but landing sites before it.
+    while let Some(at) = (0..candidate.len()).find(|&at| {
+        names_anchor(&candidate[at], anchor)
+            && candidate[at].origin != Origin::User
+            && candidate[at + 1..]
+                .iter()
+                .take_while(|op| is_landing_site(op))
+                .any(|op| op.kind == KOpKind::Anchor(anchor))
+    }) {
+        let removed = candidate.remove(at);
+        changes.push(Change {
+            pass: Pass::BranchToReturn,
+            site: Site {
+                function,
+                index: at,
+            },
+            before: vec![removed],
+            after: Vec::new(),
+            witness: None,
+            justification: String::from(FALLS_THROUGH),
+        });
+    }
+    // The anchors nothing names any more: the skipped return's, and a new
+    // one the falling-through removals left without a branch.
+    let named: Vec<AnchorId> = [past, anchor]
+        .into_iter()
+        .filter(|&unnamed| candidate.iter().any(|op| names_anchor(op, unnamed)))
+        .collect();
+    candidate.retain(|op| match op.kind {
+        KOpKind::Anchor(unnamed) if unnamed == past || (fresh && unnamed == anchor) => {
+            named.contains(&unnamed)
+        }
+        _ => true,
+    });
+    let branches_reach = (0..candidate.len()).all(|at| {
+        !names_anchor(&candidate[at], anchor)
+            || !matches!(&candidate[at].kind, KOpKind::Instruction(instruction)
+                if instruction.mode == crate::isa::AddressingMode::Relative)
+            || reaches(&candidate, at, &Operand::Anchor(anchor))
+    });
+    branches_reach.then_some((candidate, changes))
+}
 
 /// An upper bound on the bytes one operation encodes, or a refusal.
 ///

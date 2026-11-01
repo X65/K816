@@ -492,12 +492,12 @@ const OPTIMIZER_EFFECT: &[(&str, &[&str], &str)] = &[
         &["jmp     :-", "rts"],
         "the implicit return after a `main` that loops forever. Both reads of \
          the POKEY random-number register survive, which is the case decision \
-         14 is written for; and pass 11 shortens its `jmp` to the `bra` that reaches the same place",
+         14 is written for; and pass 12 shortens its `jmp` to the `bra` that reaches the same place",
     ),
     (
         "examples/k65/atari-xl/rainbow/main.k65",
         &["jmp     :-", "rts"],
-        "the implicit return after a `main` that loops forever; and pass 11 shortens its `jmp` to the `bra` that reaches the same place",
+        "the implicit return after a `main` that loops forever; and pass 12 shortens its `jmp` to the `bra` that reaches the same place",
     ),
     (
         "examples/k65/atari-xl/starfield/main.k65",
@@ -581,7 +581,7 @@ fn every_corpus_program_survives_the_optimizer_with_its_difference_stated() {
         }
         removed.sort();
         // One instruction the optimizer emits that the unoptimized run does
-        // not: a `bra` where pass 11 shortened a `jmp` to the same target.
+        // not: a `bra` where pass 12 shortened a `jmp` to the same target.
         // Each pairs with a removed jump, which the row names as removed.
         let mut jumps: Vec<String> = removed
             .iter()

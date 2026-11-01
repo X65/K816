@@ -158,6 +158,9 @@ pub enum Reason {
     /// replaced by the inverted-branch-over-a-jump idiom. ca65 does not relax
     /// branches, so the choice is K816's and worth naming where it made one.
     LongBranch,
+    /// The branch a conditional return lowers to, taken to a return already
+    /// in reach rather than over one of its own (optimizer pass 11).
+    SharedReturn,
     /// Expanded from an `inline` section's body. The operation's span points
     /// into the `inline`, so the reason is what says which call site put it
     /// here.
@@ -212,6 +215,7 @@ impl Reason {
             Self::ImplicitReturn => "implicit return".to_owned(),
             Self::InvertedBranch => "the source condition, inverted to skip the body".to_owned(),
             Self::LongBranch => "the target is out of a relative branch's reach".to_owned(),
+            Self::SharedReturn => "the source condition, to a return already in reach".to_owned(),
             Self::SplitEdge => {
                 "the landing pad this transfer restores the block's width on".to_owned()
             }

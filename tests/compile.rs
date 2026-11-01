@@ -2494,7 +2494,7 @@ fn the_optimized_block_exit_fixture_drops_the_enters_no_body_observes() {
         "{removed:?}"
     );
     // And three lowered jumps — the `break`s' and the loop's back edge —
-    // that a `bra` reaches, each a byte shorter (pass 11, `JMP` to `BRA`).
+    // that a `bra` reaches, each a byte shorter (pass 12, `JMP` to `BRA`).
     assert_eq!(
         added,
         vec!["bra     :++", "bra     :++", "bra     :---", "sep     #$30"],
@@ -2599,7 +2599,7 @@ fn the_optimized_native_modes_fixture_drops_what_the_next_line_overwrites() {
         "{removed:?}"
     );
     // The user's `jmp control` reaches its target as a `bra` would, and
-    // stays: pass 11 never swaps a jump the source wrote.
+    // stays: pass 12 never swaps a jump the source wrote.
     assert_eq!(added, Vec::<String>::new());
     assert_eq!(bytes, 1 + 1 + 2 + 1 + 2 + 1 + 1);
 }
@@ -3118,9 +3118,15 @@ const FIXTURE_EFFECTS: &[Effect] = &[
     ),
     (
         "far-calls.k816",
-        &[("bcc     @done", 1), ("jmp     a:@direct", 1), ("rts", 3)],
-        &[],
-        "three implicit returns after functions that leave by `goto` and never come back, and two jumps to a label the fixture writes on the very next line",
+        &[
+            ("bcc     @done", 1),
+            ("bne     :+", 1),
+            ("jmp     a:@direct", 1),
+            ("rtl", 1),
+            ("rts", 3),
+        ],
+        &[("beq     :+", 1)],
+        "three implicit returns after functions that leave by `goto` and never come back, two jumps to a label the fixture writes on the very next line, and `banked`'s written `return`, whose `bne` over it pass 11 takes as a `beq` to the implicit `rtl` below",
     ),
     (
         "hla-alu.k816",
@@ -3165,7 +3171,7 @@ const FIXTURE_EFFECTS: &[Effect] = &[
         "if-statement.kk",
         &[("jmp     :++", 1), ("jmp     :++++", 1)],
         &[("bra     :++", 1), ("bra     :++++", 1)],
-        "the two jumps the `else` and the `else if` lower to, each reaching its target as the `bra` pass 11 swaps in",
+        "the two jumps the `else` and the `else if` lower to, each reaching its target as the `bra` pass 12 swaps in",
     ),
     (
         "readable-hla.kk",
@@ -3177,13 +3183,13 @@ const FIXTURE_EFFECTS: &[Effect] = &[
         "hla-branches.k816",
         &[("jmp     :+", 1), ("jmp     :++", 1), ("jmp     :-", 2)],
         &[("bra     :+", 1), ("bra     :++", 1), ("bra     :-", 2)],
-        "the four jumps `always`, `else` and `break` lower to, each reaching its target as the `bra` pass 11 swaps in; the native pairings' own `jmp`s stay, because the optimizer never swaps a jump the source wrote",
+        "the four jumps `always`, `else` and `break` lower to, each reaching its target as the `bra` pass 12 swaps in; the native pairings' own `jmp`s stay, because the optimizer never swaps a jump the source wrote",
     ),
     (
         "opt-jumps.k816",
         &[("jmp     :++", 1), ("jmp     :---", 1)],
         &[("bra     :++", 1), ("bra     :---", 1)],
-        "`structured`'s back edge and the jump over its `else`, which K816 lowered and pass 11 shortens; `manual`'s written `jmp` stays a `JMP`",
+        "`structured`'s back edge and the jump over its `else`, which K816 lowered and pass 12 shortens; `manual`'s written `jmp` stays a `JMP`",
     ),
     (
         "native-reloc.k816",
@@ -3264,21 +3270,27 @@ const FIXTURE_EFFECTS: &[Effect] = &[
     (
         "conditions.kk",
         &[
+            ("bcs     :+", 1),
+            ("bne     :+", 1),
+            ("bne     :++", 1),
             ("jmp     :+", 1),
             ("jmp     :++", 2),
             ("jmp     :++++", 1),
             ("jmp     :+++++++", 1),
             ("jmp     :++++++++++", 1),
             ("jmp     :--", 1),
+            ("rts", 3),
         ],
         &[
+            ("bcc     :+", 1),
+            ("beq     :+", 2),
             ("bra     :++", 2),
             ("bra     :++++", 1),
             ("bra     :+++++++", 1),
             ("bra     :++++++++++", 1),
             ("bra     :--", 1),
         ],
-        "the jumps `break` and `continue` lower to, two reaching their target as the `bra` pass 11 swaps in and one — a `continue` to the test right after it — removed as a jump to the next label; and the four jumps out of `when` arms past the rest of the ladder, each a `bra`",
+        "the jumps `break` and `continue` lower to, two reaching their target as the `bra` pass 12 swaps in and one — a `continue` to the test right after it — removed as a jump to the next label; the four jumps out of `when` arms past the rest of the ladder, each a `bra`; and `returning`'s three conditional returns, each branch over an `rts` taken by pass 11 to the function's own — the chain's `bcs` keeps its text and lands there too",
     ),
     (
         "conditions-native.kk",
@@ -4955,7 +4967,7 @@ fn the_if_spellings_link_to_their_k65_twins_bytes() {
 }
 
 // ---------------------------------------------------------------------------
-// Pass 11 swaps a `JMP` for a `BRA` when the target is in reach (the user,
+// Pass 12 swaps a `JMP` for a `BRA` when the target is in reach (the user,
 // 2026-10-15: "BRA should be an optimisation of JMP"). Each case is linked,
 // so a wrong bound is ca65's `Range error`, not a silent one.
 

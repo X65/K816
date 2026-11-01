@@ -102,6 +102,26 @@ fn code(name: &str, text: &str) -> (Vec<&'static str>, Vec<String>) {
     (codes, code_lines(&assembly, name))
 }
 
+/// [`code`] with the optimizer off: what lowering made.
+fn unoptimized(name: &str, text: &str) -> (Vec<&'static str>, Vec<String>) {
+    let mut map = SourceMap::new();
+    let file = map.add_file(name, text);
+    let options = Options {
+        optimize: false,
+        ..Default::default()
+    };
+    let result = compile_to_ca65(&map, file, &options);
+    let codes = result
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code.as_str())
+        .collect();
+    let assembly = result
+        .assembly
+        .unwrap_or_else(|| panic!("{name} compiles:\n{text}\n{:#?}", result.diagnostics));
+    (codes, code_lines(&assembly, name))
+}
+
 /// One pair per inventory row the plan respells, K816's spelling first, and
 /// every flag both ways in every place a condition goes.
 fn respelled_pairs() -> Vec<(String, String)> {
@@ -1179,9 +1199,10 @@ fn strict_k65_reports_when_continue_and_unroll() {
 }
 
 /// `return` and `return_i` after a condition: the 65816 has no conditional
-/// return, so `if COND return` is a branch over the `RTS` — the opposite
-/// branch, as the block `if COND { return }` compiles to — for every
-/// condition a block takes.
+/// return, so `if COND return` lowers to a branch over the `RTS` — the
+/// opposite branch, as the block `if COND { return }` does — for every
+/// condition a block takes. As lowered: optimizer pass 11 then sends the
+/// branch to a return already in reach (`tests/optimizer.rs`).
 #[test]
 fn a_conditional_return_is_a_branch_over_the_return() {
     for (jump, native) in [
@@ -1199,11 +1220,11 @@ fn a_conditional_return_is_a_branch_over_the_return() {
         ("if x-- return\n y++", "x--\n beq .e\n rts\n.e:\n y++"),
         (
             "loop { x++\n if == return\n y++ } always",
-            ".t:\n x++\n bne .e\n rts\n.e:\n y++\n goto .t",
+            "loop { x++\n bne .e\n rts\n.e:\n y++ } always",
         ),
     ] {
-        let (codes, lines) = code("unit.kk", &unit(jump));
-        let (native_codes, native_lines) = code("unit.kk", &unit(native));
+        let (codes, lines) = unoptimized("unit.kk", &unit(jump));
+        let (native_codes, native_lines) = unoptimized("unit.kk", &unit(native));
         assert_eq!(codes, native_codes, "`{jump}`");
         assert_eq!(shape(lines), shape(native_lines), "`{jump}` and\n{native}");
     }
@@ -1211,14 +1232,14 @@ fn a_conditional_return_is_a_branch_over_the_return() {
     // label asserts its widths again where K816's anchor does not: the same
     // bytes, compared with the block they stand for.
     assert_eq!(
-        code("unit.kk", &unit("if c return_i\n y++")),
-        code("unit.kk", &unit("if c { return_i }\n y++"))
+        unoptimized("unit.kk", &unit("if c return_i\n y++")),
+        unoptimized("unit.kk", &unit("if c { return_i }\n y++"))
     );
     // A `far func` returns with `RTL`, conditionally too.
     let far = |body: &str| format!("far func work @a8 @i8 {{\n    {body}\n}}\n");
     assert_eq!(
-        shape(code("unit.kk", &far("if c return\n y++")).1),
-        shape(code("unit.kk", &far("bcc .e\n rtl\n.e:\n y++")).1)
+        shape(unoptimized("unit.kk", &far("if c return\n y++")).1),
+        shape(unoptimized("unit.kk", &far("bcc .e\n rtl\n.e:\n y++")).1)
     );
 }
 

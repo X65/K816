@@ -1216,6 +1216,197 @@ func caller @a8 @i8 {
 }
 
 // ---------------------------------------------------------------------------
+// Branches to a return (2026-11-01)
+// ---------------------------------------------------------------------------
+
+/// What pass 11 left of one function, and what it logged — and that a second
+/// run changes nothing, and every anchor a transfer names is in the stream
+/// and every anchor in the stream is named, which a branch left on the
+/// removed return's anchor would break with the same mnemonics.
+fn shared(source: &str, name: &str) -> (Vec<Mnemonic>, Vec<Change>) {
+    let (_, file, model, mut program) = lowered(source);
+    let log = run(&mut program, &model, file);
+    let changes = log.by_pass(Pass::BranchToReturn).cloned().collect();
+    // Each pass closes what it opens: a second run finds nothing.
+    let second = run(&mut program, &model, file);
+    assert!(second.is_empty(), "{source}: {:#?}", second.changes);
+    for function in program.functions() {
+        let placed: Vec<_> = function
+            .ops
+            .iter()
+            .filter_map(|op| match op.kind {
+                KOpKind::Anchor(anchor) => Some(anchor),
+                _ => None,
+            })
+            .collect();
+        let named: Vec<_> = function
+            .ops
+            .iter()
+            .filter_map(|op| match &op.kind {
+                KOpKind::Instruction(instruction) => match instruction.operand {
+                    Some(Operand::Anchor(anchor)) => Some(anchor),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert!(
+            named.iter().all(|anchor| placed.contains(anchor)),
+            "{source}"
+        );
+        assert!(
+            placed.iter().all(|anchor| named.contains(anchor)),
+            "{source}"
+        );
+    }
+    (mnemonics(&program, &model, name), changes)
+}
+
+/// Pass 11 sends the branch a conditional return lowers to — the opposite
+/// branch, over an `RTS` — to a return of the same kind already in reach, as
+/// the source condition, and the skipped return goes: two bytes for three.
+#[test]
+fn a_branch_over_a_return_goes_to_a_return_in_reach() {
+    let (stream, changes) = shared(
+        "func f @a8 @i8 {\n    lda #1\n    if != return\n    x++\n}\n",
+        "f",
+    );
+    assert_eq!(
+        stream,
+        vec![Mnemonic::Lda, Mnemonic::Bne, Mnemonic::Inx, Mnemonic::Rts]
+    );
+    let [change] = changes.as_slice() else {
+        panic!("one change: {changes:#?}");
+    };
+    assert_eq!(
+        change.justification,
+        "a return of the same kind is within a branch's reach, so the branch takes the source \
+         condition to it instead of skipping this one; a return reads no width and no register, \
+         and every edge into this one now arrives there"
+    );
+    let kinds = |ops: &[k816::op::KOp]| -> Vec<Option<Mnemonic>> {
+        ops.iter()
+            .map(|op| match &op.kind {
+                KOpKind::Instruction(instruction) => Some(instruction.mnemonic),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        kinds(&change.before),
+        vec![Some(Mnemonic::Beq), Some(Mnemonic::Rts)]
+    );
+    assert_eq!(kinds(&change.after), vec![Some(Mnemonic::Bne)]);
+    assert_eq!(change.after[0].reason, Some(Reason::SharedReturn));
+    // The return it reaches is the implicit one, unchanged.
+    assert_eq!(
+        change.witness.as_ref().map(|op| op.reason),
+        Some(Some(Reason::ImplicitReturn))
+    );
+}
+
+/// A chain's earlier elements land on the skipped return too, so each is
+/// sent to the same one; and a second conditional return sent to the first
+/// follows it when the first one goes.
+#[test]
+fn every_edge_into_the_skipped_return_follows_it() {
+    let (stream, changes) = shared(
+        "func f @a8 @i8 {\n    lda #1\n    if c | z return\n    if a?#10 < return\n    x++\n}\n",
+        "f",
+    );
+    assert_eq!(
+        stream,
+        vec![
+            Mnemonic::Lda,
+            Mnemonic::Bcs,
+            Mnemonic::Beq,
+            Mnemonic::Cmp,
+            Mnemonic::Bcc,
+            Mnemonic::Inx,
+            Mnemonic::Rts
+        ]
+    );
+    assert!(
+        changes.iter().any(|change| change.justification
+            == "the return this transfer landed on is gone, and a return of the same kind does \
+                what it did"),
+        "{changes:#?}"
+    );
+}
+
+/// A conditional return just above the function's own: both edges reach the
+/// one return, so the branch is a branch to the next label and goes too —
+/// pass 9's rule, taken by the pass that opened it.
+#[test]
+fn a_conditional_return_above_the_last_one_is_the_last_one() {
+    let (stream, _) = shared("func f @a8 @i8 {\n    lda #1\n    if != return\n}\n", "f");
+    assert_eq!(stream, vec![Mnemonic::Lda, Mnemonic::Rts]);
+}
+
+/// The return reached may be above, when the one below is out of reach: a
+/// branch back to a return is as good as one forward.
+#[test]
+fn a_return_above_is_a_target_too() {
+    let (stream, _) = shared(
+        "func f @a8 @i8 {\n    lda #1\n    if == {\n        y++\n        return\n    }\n    if != return\n    unroll 130 { nop }\n}\n",
+        "f",
+    );
+    assert_eq!(
+        &stream[..5],
+        &[
+            Mnemonic::Lda,
+            Mnemonic::Bne,
+            Mnemonic::Iny,
+            Mnemonic::Rts,
+            Mnemonic::Bne
+        ]
+    );
+    assert_eq!(stream.iter().filter(|m| **m == Mnemonic::Rts).count(), 2);
+}
+
+/// A return inside a `nocross` run is a target like any other: a branch to
+/// it changes nothing the run measured, and the anchor it lands on is no
+/// byte.
+#[test]
+fn a_return_a_nocross_run_holds_may_be_branched_to() {
+    let (stream, changes) = shared(
+        "func f @a8 @i8 {\n    lda #1\n    if != return\n    x++\n    nocross {\n        y++\n        return\n    }\n}\n",
+        "f",
+    );
+    assert_eq!(changes.len(), 1, "{changes:#?}");
+    assert_eq!(
+        stream,
+        vec![
+            Mnemonic::Lda,
+            Mnemonic::Bne,
+            Mnemonic::Inx,
+            Mnemonic::Iny,
+            Mnemonic::Rts
+        ]
+    );
+}
+
+/// What pass 11 leaves alone: a written `rts` (a native instruction means
+/// exactly what it says), a written branch, a return of another kind, a
+/// return out of every branch's reach, a run `nocross` measured, and a label
+/// between the branch and the return, which lets in an edge no stream shows.
+#[test]
+fn a_branch_over_a_return_stays_where_nothing_licenses_moving_it() {
+    let unchanged = |body: &str| {
+        let source = format!("func f @a8 @i8 {{\n    lda #1\n{body}\n}}\n");
+        let (_, changes) = shared(&source, "f");
+        assert!(changes.is_empty(), "`{body}`: {changes:#?}");
+    };
+    unchanged("    if != { rts }\n    x++");
+    unchanged("    beq .past\n    return\n.past:\n    x++");
+    unchanged("    if != return_i\n    x++");
+    unchanged("    if != return\n    unroll 130 { nop }");
+    unchanged("    nocross { if != return }\n    x++");
+    unchanged("    if != { nocross { return } }\n    x++");
+    unchanged("    if != {\n.in:\n        return\n    }\n    x++\n    goto .in");
+}
+
+// ---------------------------------------------------------------------------
 // Branch shrinking (sub-plan F, task F7)
 // ---------------------------------------------------------------------------
 

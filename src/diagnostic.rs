@@ -506,7 +506,8 @@ impl DiagnosticCode {
     /// A number where a K816 source's HLA reaches memory — `a = $10,x`,
     /// `$10 = a`, `$10++` — which rule 3 says is always a value. The fix,
     /// where the statement is one instruction, is the native mnemonic
-    /// (`plans/14-readable-hla.md` decision 10).
+    /// (`plans/14-readable-hla.md` decision 10); an indexed one's help also
+    /// names the `&` offset marker.
     pub const NUMBER_AS_PLACE: Self = Self("K816-E0176");
     /// `push mem` with a variable or a label: a bare name is the place, and
     /// `push` takes values. `push #mem` pushes its address

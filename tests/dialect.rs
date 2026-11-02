@@ -467,6 +467,74 @@ fn a_number_used_as_a_place_is_refused_and_its_fix_is_the_mnemonic() {
     assert!(!codes.contains(&"K816-E0176"), "{codes:?}");
 }
 
+/// An indexed number is the one shape `&` can say in HLA, so the refusal's
+/// help names it beside the mnemonic: `a = &$10,x` is the statement the
+/// author wrote, with the marker that makes the number an offset from the
+/// address in X. The help's spelling compiles to the bytes of the K65
+/// reading, and a shape with no index register is not offered it — `&` is
+/// `K816-E0113` there. A field offset is the case that asked for it.
+#[test]
+fn an_indexed_number_used_as_a_place_is_told_about_the_offset_marker() {
+    let layout = "abstract var TCB[ .sp :word .state :byte ]\n";
+    for (statement, tip) in [
+        ("a = $10,x", Some("&$10,x")),
+        ("x = $10,y", Some("&$10,y")),
+        ("$0300,x = a", Some("&$0300,x")),
+        ("$10,x++", Some("&$10,x")),
+        ("a + $10,x", Some("&$10,x")),
+        ("a = dp $10,x", Some("&$10,x")),
+        ("a = TCB.state:offsetof,x", Some("&TCB.state:offsetof,x")),
+        ("$10 = a", None),
+        ("$10++", None),
+        ("a = dp $10", None),
+        ("a = ($10),y", None),
+        ("a = ($10,x)", None),
+    ] {
+        let source = format!("{layout}{}", unit(statement));
+        let mut map = SourceMap::new();
+        let file = map.add_file("unit.kk", source.as_str());
+        let result = compile_to_ca65(&map, file, &Options::default());
+        let [diagnostic] = result.diagnostics.as_slice() else {
+            panic!("`{statement}`: {:#?}", result.diagnostics);
+        };
+        assert_eq!(diagnostic.code.as_str(), "K816-E0176", "`{statement}`");
+        let help = diagnostic.help.as_deref().unwrap_or_default();
+        match tip {
+            Some(tip) => {
+                let index = &tip[tip.len() - 1..];
+                assert!(
+                    help.starts_with(&format!(
+                        "write `{tip}` to use it as an offset from the address in `{index}`, "
+                    )),
+                    "`{statement}`: {help}"
+                );
+                let operand = tip.trim_start_matches('&');
+                let written = statement.replacen(operand, tip, 1);
+                assert_eq!(
+                    code("unit.kk", &format!("{layout}{}", unit(&written))),
+                    code("unit.k65", &source),
+                    "`{written}` and `{statement}` in a .k65"
+                );
+            }
+            None => assert!(!help.contains('&'), "`{statement}`: {help}"),
+        }
+    }
+    // A chain has no fix, and its indexed number still gets the tip.
+    let mut map = SourceMap::new();
+    let file = map.add_file("unit.kk", unit("$11 = a = $10,x"));
+    let result = compile_to_ca65(&map, file, &Options::default());
+    let helps: Vec<_> = result
+        .diagnostics
+        .iter()
+        .map(|d| d.help.as_deref().unwrap_or_default())
+        .collect();
+    let [target, source] = helps.as_slice() else {
+        panic!("{:#?}", result.diagnostics);
+    };
+    assert!(!target.contains('&'), "{target}");
+    assert!(source.starts_with("write `&$10,x` "), "{source}");
+}
+
 /// `loop`, `push` and `pull` are keywords only where their line says so — a
 /// `{` after `loop`, an operand after `push` or `pull` — so a routine of each
 /// name is declared, called by its bare name and jumped to as any other.

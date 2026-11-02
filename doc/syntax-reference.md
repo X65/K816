@@ -1836,7 +1836,7 @@ func work @a8 @i8 {
 }
 ```
 
-`a = $10,x`, `$10 = a`, `$10++` and `a = ($10),y` would use one number as two things a line apart, so each is refused, with the native mnemonic as the fix where the statement is one instruction. A native mnemonic is the escape hatch: it takes an address as written, exactly as ca65 does. A `.k65` source keeps the reading these shapes had before the rule.
+`a = $10,x`, `$10 = a`, `$10++` and `a = ($10),y` would use one number as two things a line apart, so each is refused, with the native mnemonic as the fix where the statement is one instruction. An indexed number is the one shape `&` can say in HLA, so its help names that too: `a = &$10,x` keeps the statement and says the number is an offset from the address in X. A native mnemonic is the escape hatch: it takes an address as written, exactly as ca65 does. A `.k65` source keeps the reading these shapes had before the rule.
 
 ## Zero-Store Shortcut
 

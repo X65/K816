@@ -815,6 +815,9 @@ impl Checker<'_> {
             _ => return,
         };
         for (operand, source) in operands {
+            // The index register of an indexed operand, where `&` says the
+            // number is an offset from the address the register holds.
+            let mut indexed = None;
             let value = match &operand.kind {
                 HlaOperandKind::Memory(address) => {
                     if address.offset_marker.is_some()
@@ -825,6 +828,10 @@ impl Checker<'_> {
                     {
                         continue;
                     }
+                    indexed = address.index.map(|index| match index.kind {
+                        IndexRegisterKind::Y => "y",
+                        _ => "x",
+                    });
                     &address.value
                 }
                 HlaOperandKind::Indirect(indirect) => {
@@ -860,11 +867,19 @@ impl Checker<'_> {
                  cannot also be an address; a native mnemonic takes one as written",
             )
             .with_docs("doc/syntax-reference.md#a-number-is-a-value");
+            let offset = indexed
+                .map(|index| {
+                    format!(
+                        "write `&{number},{index}` to use it as an offset from the address \
+                         in `{index}`, "
+                    )
+                })
+                .unwrap_or_default();
             diagnostic = match native {
                 Some(native) => diagnostic
                     .with_help(format!(
-                        "name the place — `var NAME = {number}` — and write `NAME`, or write \
-                         the instruction: `{native}`"
+                        "{offset}name the place — `var NAME = {number}` — and write `NAME`, or \
+                         write the instruction: `{native}`"
                     ))
                     .with_fix(Fix {
                         title: format!("write `{native}`"),
@@ -872,8 +887,8 @@ impl Checker<'_> {
                         edits: vec![TextEdit::replace(span, native.clone())],
                     }),
                 None => diagnostic.with_help(format!(
-                    "name the place — `var NAME = {number}` — and write `NAME`, or write the \
-                     statement with native mnemonics"
+                    "{offset}name the place — `var NAME = {number}` — and write `NAME`, or write \
+                     the statement with native mnemonics"
                 )),
             };
             self.diagnostics.push(diagnostic);

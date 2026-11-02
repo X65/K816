@@ -4068,6 +4068,8 @@ func classify @a8 @i8 {
 
 A chain has one operator: `if c | z & n` has no precedence to read it by, and is `K816-E0183`; nest an `if` for the inner group.
 
+Every compare in a chain is followed by the condition it tests, the first one included: `if a?#1 == | a?#2 == { … }`. `|` and `&` join conditions only after a condition — after a compare's operand they are its own operators, so `if a?#1 | a?#2 == { … }` reads `#1 | a` as the value compared and cannot parse the `?` after it. That is `K816-E0188`, and its fix writes the chain's last condition after the first compare, which is a guess to check.
+
 ### Conditional Blocks
 
 ```k65

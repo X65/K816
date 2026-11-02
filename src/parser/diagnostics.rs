@@ -28,7 +28,7 @@
 //! smallest useful CST range.
 
 use crate::diagnostic::{Applicability, Diagnostic, DiagnosticCode, Fix, Label, TextEdit};
-use crate::source::SourceFile;
+use crate::source::{SourceFile, Span};
 
 use super::cst::node_span;
 
@@ -48,6 +48,18 @@ pub(super) fn collect_syntax_diagnostics(
 }
 
 fn walk(node: tree_sitter::Node<'_>, source: &SourceFile, diagnostics: &mut Vec<Diagnostic>) {
+    if (node.is_error() || node.is_missing())
+        && let Some(diagnostic) = compare_without_condition(node, source)
+    {
+        // A chain element's slot can hold more than one recovery point, and
+        // they are one mistake.
+        if !diagnostics.iter().any(|known| {
+            known.code == diagnostic.code && known.primary.span == diagnostic.primary.span
+        }) {
+            diagnostics.push(diagnostic);
+        }
+        return;
+    }
     if node.is_error() {
         diagnostics.push(
             recognized(node, false, source).unwrap_or_else(|| error_diagnostic(node, source)),
@@ -89,6 +101,126 @@ fn recognized(
         },
         source,
     )
+}
+
+/// A compare in a condition chain written without its condition, so that the
+/// chain operator after it was read into its operand: `if a?#1 | a?#2 == { }`
+/// is the compare `a?` of the value `#1 | a` and a parse error at the second
+/// `?` (`K816-E0188`).
+///
+/// The grammar reads `|` and `&` as a chain operator only after a condition,
+/// because after a compare's operand they are that operand's own operators,
+/// and where it then recovers depends on what follows — inside the slot, or
+/// inside the expression. So the recovery point is only the trigger: the
+/// shape is read off the text of the slot that holds it, as an operator
+/// followed by a register and a compare mark. The fix writes the condition
+/// the chain ends with, which is a guess at what the first compare tests.
+fn compare_without_condition(
+    node: tree_sitter::Node<'_>,
+    source: &SourceFile,
+) -> Option<Diagnostic> {
+    let slot = std::iter::successors(node.parent(), |node| node.parent())
+        .take_while(|node| node.kind() != "block")
+        .find(|node| {
+            node.kind() == "hla_arithmetic"
+                && node
+                    .parent()
+                    .is_some_and(|parent| parent.kind() == "chain_element")
+        })?;
+    let slot_span = node_span(slot, source);
+    let text = source.span_text(slot_span);
+    // Where each compare in the slot ends, which is where its condition
+    // goes: every one but the last, which is followed by the element's own.
+    let mut ends = Vec::new();
+    let mut first = None;
+    // The compare mark after the register, and the operand after it.
+    let mut operand = text.find('?')? + 1;
+    while let Some((column, operator, register)) = chain_operator_in(&text[operand..]) {
+        let column = operand + column;
+        ends.push(text[..column].trim_end().len());
+        first.get_or_insert((column, operator, text[operand..operand + register].trim()));
+        operand = column + text[column..].find('?')? + 1;
+    }
+    let (column, operator, misread) = first?;
+    let compare = &text[..ends[0]];
+    let at = slot_span.start + column as u32;
+    let operator_span = Span::new(slot_span.file, at, at + 1);
+    let condition = slot
+        .parent()
+        .and_then(|element| element.child_by_field_name("condition"))
+        .filter(|condition| !condition.has_error() && condition.start_byte() < condition.end_byte())
+        .map(|condition| source.span_text(node_span(condition, source)));
+    let mut diagnostic = Diagnostic::error(
+        DiagnosticCode::CHAIN_COMPARE_CONDITION,
+        format!("the compare `{compare}` has no condition before `{operator}`"),
+        Label::new(
+            operator_span,
+            "read as part of the compare's operand, not as a chain operator",
+        ),
+    )
+    .with_note(format!(
+        "`{operator}` joins two conditions only after a condition; after a compare's operand \
+         it is that operand's own operator, so `{misread}` was read as the value compared, \
+         and the `?` after it cannot be"
+    ))
+    .with_docs("doc/syntax-reference.md#conditions");
+    diagnostic = match condition {
+        Some(condition) => {
+            let mut written = text.to_owned();
+            for &end in ends.iter().rev() {
+                written.insert_str(end, &format!(" {condition}"));
+            }
+            diagnostic
+                .with_help(format!(
+                    "every compare in a chain is followed by the condition it tests: \
+                     `{written} {condition}`"
+                ))
+                .with_fix(Fix {
+                    title: format!("test each compare with `{condition}`"),
+                    applicability: Applicability::MaybeIncorrect,
+                    edits: ends
+                        .iter()
+                        .map(|&end| {
+                            TextEdit::insert(
+                                Span::empty_at(slot_span.file, slot_span.start + end as u32),
+                                format!(" {condition}"),
+                            )
+                        })
+                        .collect(),
+                })
+        }
+        None => diagnostic.with_help(format!(
+            "every compare in a chain is followed by the condition it tests, as in \
+             `a?#1 == {operator} a?#2 ==`"
+        )),
+    };
+    Some(diagnostic)
+}
+
+/// The first `|` or `&` in a compare's operand text that is followed by
+/// another compare — a register and its `?` or `&?` mark — with its byte
+/// column and the column just past the register. One inside parentheses or
+/// a bracket is the operand's own.
+fn chain_operator_in(operand: &str) -> Option<(usize, char, usize)> {
+    let mut depth = 0usize;
+    for (column, char) in operand.char_indices() {
+        match char {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            '|' | '&' if depth == 0 => {
+                let next = operand[column + 1..].trim_start();
+                let mut letters = next.chars();
+                let register = letters.next().is_some_and(|r| "axyAXY".contains(r));
+                let mark = letters.as_str().trim_start();
+                if register && (mark.starts_with('?') || mark.starts_with("&?")) {
+                    let register = operand.len() - next.len() + 1;
+                    return Some((column, char, register));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// A Tree-sitter `ERROR` node: genuinely malformed source.

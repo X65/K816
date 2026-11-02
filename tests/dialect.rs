@@ -535,6 +535,103 @@ fn an_indexed_number_used_as_a_place_is_told_about_the_offset_marker() {
     assert!(source.starts_with("write `&$10,x` "), "{source}");
 }
 
+/// A compare in a chain written without its condition has the chain operator
+/// read into its operand — `#1 | a` is a value — and the parse fails at the
+/// `?` after it, wherever the recovery happens to land. `K816-E0188` says so
+/// at the operator, and its fix writes the chain's last condition after every
+/// compare that has none, which compiles. An operator inside the operand's
+/// own parentheses, or before a number, is the operand's, and a chain that
+/// writes every condition is not reported.
+#[test]
+fn a_compare_in_a_chain_without_its_condition_is_told_to_write_one() {
+    for (statement, repaired) in [
+        ("if a?#1 | a?#2 == { x++ }", "if a?#1 == | a?#2 == { x++ }"),
+        ("if a?#1 & x?#2 < { y++ }", "if a?#1 < & x?#2 < { y++ }"),
+        (
+            "if a&?#1 | a?#2 == { x++ }",
+            "if a&?#1 == | a?#2 == { x++ }",
+        ),
+        (
+            "if a?flags | a?#2 == goto .out",
+            "if a?flags == | a?#2 == goto .out",
+        ),
+        (
+            "loop { x++ } while a?#1 | a?#2 ==",
+            "loop { x++ } while a?#1 == | a?#2 ==",
+        ),
+        (
+            "if a?#1 | x?#2 | y?#3 == { x++ }",
+            "if a?#1 == | x?#2 == | y?#3 == { x++ }",
+        ),
+    ] {
+        let source = unit(statement);
+        let mut map = SourceMap::new();
+        let file = map.add_file("unit.kk", source.as_str());
+        let result = compile_to_ca65(&map, file, &Options::default());
+        let found: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.code.as_str() == "K816-E0188")
+            .collect();
+        let [diagnostic] = found.as_slice() else {
+            panic!("`{statement}`: {:#?}", result.diagnostics);
+        };
+        let operator = if statement.contains(" & ") { "&" } else { "|" };
+        let caret = diagnostic.primary.span;
+        assert_eq!(
+            &source[caret.start as usize..caret.end as usize],
+            operator,
+            "`{statement}`"
+        );
+        let compare = statement
+            .split_once(&format!(" {operator} "))
+            .map(|(head, _)| head.rsplit(' ').next().unwrap_or_default())
+            .unwrap_or_default();
+        assert_eq!(
+            diagnostic.title,
+            format!("the compare `{compare}` has no condition before `{operator}`")
+        );
+        let help = diagnostic.help.as_deref().unwrap_or_default();
+        let chain = repaired
+            .trim_start_matches("loop { x++ } while ")
+            .trim_start_matches("if ")
+            .split(" {")
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(" goto .out");
+        assert!(
+            help.ends_with(&format!("`{chain}`")),
+            "`{statement}`: {help}"
+        );
+        let [fix] = diagnostic.fixes.as_slice() else {
+            panic!("`{statement}`: {diagnostic:#?}");
+        };
+        let mut text = source.clone();
+        let mut edits = fix.edits.clone();
+        edits.sort_by_key(|edit| std::cmp::Reverse(edit.span.start));
+        for edit in edits {
+            text.replace_range(
+                edit.span.start as usize..edit.span.end as usize,
+                &edit.replacement,
+            );
+        }
+        assert_eq!(text, unit(repaired), "`{statement}`");
+        assert_eq!(code("unit.kk", &text).0, Vec::<&str>::new(), "`{repaired}`");
+    }
+    for statement in [
+        "if a?#(1|2) == { x++ }",
+        "if a?#1|2 == { x++ }",
+        "if a?flags | 1 == { x++ }",
+        "if a?#1 == | a?#2 == { x++ }",
+    ] {
+        assert_eq!(
+            code("unit.kk", &unit(statement)).0,
+            Vec::<&str>::new(),
+            "`{statement}`"
+        );
+    }
+}
+
 /// `loop`, `push` and `pull` are keywords only where their line says so — a
 /// `{` after `loop`, an operand after `push` or `pull` — so a routine of each
 /// name is declared, called by its bare name and jumped to as any other.

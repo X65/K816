@@ -549,6 +549,11 @@ impl DiagnosticCode {
     /// A label inside an `unroll` block, which every copy would define
     /// again (`plans/18-conditions.md` decision 9).
     pub const UNROLL_LABEL: Self = Self("K816-E0187");
+    /// A compare in a condition chain with no condition of its own before
+    /// the chain operator: `if a?#1 | a?#2 == { }`. After a compare's
+    /// operand `|` and `&` are expression operators, so `#1 | a` was read as
+    /// one value (`plans/18-conditions.md` decision 1).
+    pub const CHAIN_COMPARE_CONDITION: Self = Self("K816-E0188");
 
     // `K816-E0201` — "recognized but not compiled yet" — was retired in G6,
     // with the last construct that produced it. The range `K816-E02xx` stays
@@ -919,6 +924,7 @@ mod tests {
         DiagnosticCode::WHEN_DUPLICATE,
         DiagnosticCode::UNROLL_COUNT,
         DiagnosticCode::UNROLL_LABEL,
+        DiagnosticCode::CHAIN_COMPARE_CONDITION,
         DiagnosticCode::LINK_TIME_VALUE,
         DiagnosticCode::K65_RESERVED_IMAGE,
         DiagnosticCode::K65_RESERVED_EVAL_FUNCTION,

@@ -672,6 +672,12 @@ const ACCOUNTED_ELSEWHERE: &[(&str, &str)] = &[
         "K816-E0184",
         "tests/parser.rs: a_when_is_built_as_its_ladder_and_refuses_what_is_not_one",
     ),
+    // A compare in a chain with no condition before the operator is read
+    // where the grammar failed, so it is a syntax diagnostic.
+    (
+        "K816-E0188",
+        "tests/dialect.rs: a_compare_in_a_chain_without_its_condition_is_told_to_write_one",
+    ),
     // A mixed chain is refused as the chain is built.
     (
         "K816-E0183",
@@ -1578,6 +1584,11 @@ const FIX_SITES: &[FixSite] = &[
         site: "src/parser/diagnostics.rs — a MISSING token",
         source: "func main @a8 {\n    return\n",
         title: "insert `}`",
+    },
+    FixSite {
+        site: "src/parser/diagnostics.rs — a compare in a chain without its condition",
+        source: "func main @a8 @i8 {\n    if a?#1 | a?#2 == { x++ }\n}\n",
+        title: "test each compare with `==`",
     },
     // The ca65 idioms (`src/parser/ca65.rs`): each is reported where the
     // grammar already failed, and the fix spells the K816 form.

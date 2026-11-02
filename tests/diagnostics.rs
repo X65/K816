@@ -1676,6 +1676,11 @@ const FIX_SITES: &[FixSite] = &[
         source: "func w @a8 @i8 {\n    return\n}\n@a16\n",
         title: "move the default to the top of the file",
     },
+    FixSite {
+        site: "src/semantic.rs — `loop always` without its block",
+        source: "func w @a8 @i8 {\n    loop always\n}\n",
+        title: "insert the empty block",
+    },
 ];
 
 /// Every diagnostic `source` reports, syntax and semantic together.

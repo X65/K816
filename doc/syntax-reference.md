@@ -4131,6 +4131,8 @@ func work @a8 @i8 {
 
 `loop` is a keyword only before a `{` on its own line, so `bne loop` still branches to a label of that name.
 
+An empty loop still writes its block: `loop {} always` is one `BRA` to itself. Without the block, `loop always` is two calls, to `loop` and to `always`. When neither name is declared, it is one `K816-E0101` with a fix that inserts the `{}`.
+
 ### `break` and `repeat`
 
 ```k65

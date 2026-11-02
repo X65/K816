@@ -505,6 +505,98 @@ func work @a8 @i8 {
     }
 }
 
+/// `loop always` without its block is two calls, because `loop` is a keyword
+/// only before a `{`. With neither name declared the author meant the loop,
+/// so it is one `K816-E0101` rather than two, and its fix writes the block.
+#[test]
+fn a_loop_without_its_block_is_one_error_whose_fix_writes_it() {
+    for (written, meant) in [
+        ("loop always", "loop {} always"),
+        ("loop never", "loop {} never"),
+        ("loop while x--", "loop {} while x--"),
+        ("loop\n    always", "loop {}\n    always"),
+    ] {
+        let source = unit(written);
+        let (codes, repaired) = fixed("unit.kk", &source);
+        assert_eq!(codes, ["K816-E0101"], "`{written}`");
+        assert_eq!(repaired, unit(meant), "`{written}`");
+        assert_eq!(
+            code("unit.kk", &repaired).0,
+            Vec::<&str>::new(),
+            "`{meant}`"
+        );
+    }
+    // A `.k65` source refuses the keyword, so its fix is K65's loop. K65 has
+    // no `while`, and moving the step into the block is beyond a fix.
+    for (written, meant) in [("loop always", "{} always"), ("loop never", "{} never")] {
+        let (codes, repaired) = fixed("unit.k65", &unit(written));
+        assert_eq!(codes, ["K816-E0101"], "`{written}`");
+        assert_eq!(repaired, unit(meant), "`{written}`");
+        assert_eq!(
+            code("unit.k65", &repaired).0,
+            Vec::<&str>::new(),
+            "`{meant}`"
+        );
+    }
+    let (codes, _) = fixed("unit.k65", &unit("loop while x--"));
+    assert_eq!(codes, ["K816-E0101", "K816-E0101"]);
+
+    let mut map = SourceMap::new();
+    let file = map.add_file("unit.kk", unit("loop always"));
+    let result = compile_to_ca65(&map, file, &Options::default());
+    let [diagnostic] = result.diagnostics.as_slice() else {
+        panic!("{:#?}", result.diagnostics);
+    };
+    assert_eq!(diagnostic.title, "`loop` is not declared");
+    assert_eq!(
+        diagnostic.primary.message,
+        "a call, not a loop: `loop` begins one before a `{`"
+    );
+    assert_eq!(
+        diagnostic
+            .secondary
+            .iter()
+            .map(|label| label.message.as_str())
+            .collect::<Vec<_>>(),
+        ["and `always` a second call"]
+    );
+    assert_eq!(
+        diagnostic.help.as_deref(),
+        Some("write the empty block: `loop {} always`")
+    );
+}
+
+/// The two calls stay two calls wherever either name is declared: a routine
+/// may be called `loop`, or `always`, and the error about the other one is
+/// the ordinary one.
+#[test]
+fn a_loop_without_its_block_is_two_calls_when_either_is_declared() {
+    let routines = "func loop @a8 @i8 {\n    nop\n}\n\nfunc always @a8 @i8 {\n    nop\n}\n\n";
+    let (codes, lines) = code("unit.kk", &format!("{routines}{}", unit("loop always")));
+    assert_eq!(codes, Vec::<&str>::new());
+    let calls: Vec<_> = lines
+        .iter()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|line| line.starts_with("jsr"))
+        .collect();
+    assert_eq!(calls, ["jsr a:loop", "jsr a:always"]);
+
+    for declared in [
+        "func loop @a8 @i8 {\n    nop\n}\n",
+        "func always @a8 @i8 {\n    nop\n}\n",
+    ] {
+        let mut map = SourceMap::new();
+        let file = map.add_file("unit.kk", format!("{declared}\n{}", unit("loop always")));
+        let result = compile_to_ca65(&map, file, &Options::default());
+        let [diagnostic] = result.diagnostics.as_slice() else {
+            panic!("{:#?}", result.diagnostics);
+        };
+        assert_eq!(diagnostic.code.as_str(), "K816-E0101");
+        assert!(diagnostic.fixes.is_empty(), "{diagnostic:#?}");
+        assert!(diagnostic.secondary.is_empty(), "{diagnostic:#?}");
+    }
+}
+
 /// A bare number in HLA is a value, in either dialect: `a + 1` adds one. A
 /// compatibility fixture's note once said it read the byte at `$0001`, and
 /// nothing checked the claim.

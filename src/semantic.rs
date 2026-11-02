@@ -2306,7 +2306,19 @@ impl Analysis {
         block: &crate::ast::Block,
         is_section_body: bool,
     ) {
+        // The second call of a `loop always` the walk has already reported.
+        let mut answered = None;
         for (index, statement) in block.statements.iter().enumerate() {
+            if answered == Some(index) {
+                continue;
+            }
+            if let Some(next) = block.statements.get(index + 1)
+                && let Some(diagnostic) = self.loop_without_block(statement, next)
+            {
+                self.diagnostics.push(diagnostic);
+                answered = Some(index + 1);
+                continue;
+            }
             if matches!(
                 statement.kind,
                 StatementKind::Align(_) | StatementKind::Address(_)
@@ -3475,6 +3487,85 @@ impl Analysis {
                 )),
             );
         }
+    }
+
+    /// `loop always` written without its block, which parses as two calls:
+    /// `loop` is a keyword only before a `{`, so that a routine may still be
+    /// called `loop`. When neither name is declared the author meant the
+    /// loop, so the two `K816-E0101`s become one, with the block as its fix.
+    /// `while` is the third word that can follow, as in `loop while x--`;
+    /// `loop while !=` does not get this far, because it does not parse.
+    ///
+    /// Only when the two are adjacent statements of one block, on one line or
+    /// two: the fix puts the `{` on `loop`'s line, where the keyword wants it,
+    /// and a loop's condition may start the next line.
+    fn loop_without_block(&self, statement: &Statement, next: &Statement) -> Option<Diagnostic> {
+        fn undeclared_call<'s>(
+            analysis: &Analysis,
+            statement: &'s Statement,
+        ) -> Option<&'s crate::ast::Name> {
+            let StatementKind::BareCall(call) = &statement.kind else {
+                return None;
+            };
+            let name = &call.target;
+            let local = analysis
+                .current_function
+                .and_then(|owner| analysis.model.symbols.lookup_local(owner, &name.text));
+            (call.arguments.is_none()
+                && call.outputs.is_none()
+                && name.provenance != Provenance::Synthetic
+                && analysis.model.symbols.lookup(&name.text).is_none()
+                && local.is_none())
+            .then_some(name)
+        }
+        let keyword = undeclared_call(self, statement).filter(|name| name.text == "loop")?;
+        let condition = undeclared_call(self, next)
+            .filter(|name| matches!(name.text.as_str(), "always" | "never" | "while"))?;
+        let word = &condition.text;
+        let shown = if word == "while" { "while …" } else { word };
+        // A `.k65` source takes K65's postfix loop and refuses the `loop`
+        // keyword (`K816-E0180`), so its block replaces the word. K65 has no
+        // `while`, and its spelling of `loop while x--` moves the step into
+        // the block, which is more than a fix can know; that stays two calls.
+        let (note, help, title, edit) = match crate::source::Dialect::of_name(&self.unit) {
+            crate::source::Dialect::K65 if word == "while" => return None,
+            crate::source::Dialect::K65 => (
+                "a K65 loop is its block and the condition after it, so an empty loop is \
+                 still written with its block",
+                format!("write the empty block: `{{}} {shown}`"),
+                "replace `loop` with the empty block",
+                TextEdit::replace(keyword.span, "{}"),
+            ),
+            crate::source::Dialect::K816 => (
+                "every loop is the keyword, a block and a condition, so an empty loop is \
+                 still written with its block",
+                format!("write the empty block: `loop {{}} {shown}`"),
+                "insert the empty block",
+                TextEdit::insert(Span::empty_at(keyword.span.file, keyword.span.end), " {}"),
+            ),
+        };
+        Some(
+            Diagnostic::error(
+                DiagnosticCode::UNDECLARED_SYMBOL,
+                "`loop` is not declared",
+                Label::new(
+                    keyword.span,
+                    "a call, not a loop: `loop` begins one before a `{`",
+                ),
+            )
+            .with_secondary(Label::new(
+                condition.span,
+                format!("and `{word}` a second call"),
+            ))
+            .with_note(note)
+            .with_help(help)
+            .with_fix(Fix {
+                title: title.to_owned(),
+                applicability: Applicability::MachineApplicable,
+                edits: vec![edit],
+            })
+            .with_docs("doc/syntax-reference.md#loops"),
+        )
     }
 
     /// Validates the name a call transfers to.

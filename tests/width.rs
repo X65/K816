@@ -986,6 +986,33 @@ fn a_body_that_sets_one_axis_fixes_it_and_preserves_the_other() {
     );
 }
 
+/// A return that never touched the axis is at the entry width, and where the
+/// entry pins that width it is as known as any other: a caller is bridged to
+/// it before the call. So a path that changes the width and sets it back
+/// before returning, beside one that leaves it alone, is `Fixed` and not
+/// `K816-W0124` — the scheduler's `if a?#… == | a?#… == { @a16 … return }`
+/// inside an `@a8` block warned. An entry that pins nothing still leaves the
+/// untouched path unknown, and still warns.
+#[test]
+fn an_untouched_return_at_a_pinned_entry_width_is_that_width() {
+    for source in [
+        "func f @a16 {\n    if a?#3 == { @a8; @a16; return }\n}\n",
+        "func f @a16 {\n    @a8 {\n        if a?#3 == {\n            @a16\n            return\n        }\n    }\n}\n",
+    ] {
+        let (_, _, diagnostics) = analyze(source);
+        assert_eq!(codes(&diagnostics), Vec::<&str>::new(), "{source}");
+        assert_eq!(
+            exit_of(source, "f"),
+            (AxisExit::Fixed(RegisterWidth::W16), AxisExit::Preserve),
+            "{source}"
+        );
+    }
+    let source = "func f {\n    bcc .out\n    rep #$20\n    rts\n.out:\n}\n";
+    let (_, _, diagnostics) = analyze(source);
+    assert_eq!(codes(&diagnostics), ["K816-W0124"]);
+    assert_eq!(exit_of(source, "f").0, AxisExit::Unknown);
+}
+
 /// Two reachable returns at different fixed widths is a hard error at the
 /// callee: a caller has one tracked width, so it cannot follow both paths.
 /// The `Unknown ⇒ Preserve` rule never silently masks this.

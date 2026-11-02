@@ -2265,12 +2265,11 @@ fn classify_axis(axis: Axis, sites: &[ReturnSite], divergent: &mut Vec<Divergenc
             None => fixed = Some((width, site.span)),
         }
     }
-    // At least one path touched the axis, so an untouched one alongside a
-    // fixed one is not `Fixed` — the width a caller sees would depend on
-    // which path ran.
-    if sites.iter().any(|site| !axis.touched(site)) {
-        return AxisExit::Unknown;
-    }
+    // Every return is at one known width, so it is `Fixed` even where some
+    // path never touched the axis: an untouched path is at its entry width,
+    // which is known only because the entry pins it, and a caller is bridged
+    // to that width before the call. An entry that pins nothing leaves an
+    // untouched path unknown, which the loop above has already refused.
     fixed.map_or(AxisExit::Unknown, |(width, _)| AxisExit::Fixed(width))
 }
 

@@ -1,0 +1,8 @@
+[mcp_servers.x65]
+command = "xvfb-run"
+args = [
+    "-a",
+    "sh",
+    "-c",
+    "exec env -u EGL_PLATFORM /home/smoku/devel/X65/devel/emu/build/emu --mcp --disable-gui --fill-mem=0 --seed 1 2>>/tmp/emu-mcp.log",
+]

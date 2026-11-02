@@ -634,6 +634,30 @@ fn a_loop_without_its_block_is_one_error_whose_fix_writes_it() {
     );
 }
 
+/// `loop while !=` parses: the parser recovers from the bare condition, so
+/// the pair reaches the same check and is reported once, beside the
+/// recovery's own errors, with the block as its fix.
+#[test]
+fn a_loop_without_its_block_is_reported_when_the_parser_recovered_the_rest() {
+    let mut map = SourceMap::new();
+    let file = map.add_file("unit.kk", unit("loop while !="));
+    let result = compile_to_ca65(&map, file, &Options::default());
+    let undeclared: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.code.as_str() == "K816-E0101")
+        .collect();
+    let [diagnostic] = undeclared.as_slice() else {
+        panic!("{:#?}", result.diagnostics);
+    };
+    assert_eq!(diagnostic.title, "`loop` is not declared");
+    assert_eq!(
+        diagnostic.help.as_deref(),
+        Some("write the empty block: `loop {} while …`")
+    );
+    assert_eq!(diagnostic.fixes.len(), 1, "{diagnostic:#?}");
+}
+
 /// The two calls stay two calls wherever either name is declared: a routine
 /// may be called `loop`, or `always`, and the error about the other one is
 /// the ordinary one.

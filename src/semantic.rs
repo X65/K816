@@ -3493,8 +3493,10 @@ impl Analysis {
     /// `loop` is a keyword only before a `{`, so that a routine may still be
     /// called `loop`. When neither name is declared the author meant the
     /// loop, so the two `K816-E0101`s become one, with the block as its fix.
-    /// `while` is the third word that can follow, as in `loop while x--`;
-    /// `loop while !=` does not get this far, because it does not parse.
+    /// `while` is the third word that can follow, as in `loop while x--`.
+    /// `loop while !=` reaches it too: the parser recovers from the bare
+    /// condition, so the pair is reported beside the recovery's own errors,
+    /// and its fix is still the block.
     ///
     /// Only when the two are adjacent statements of one block, on one line or
     /// two: the fix puts the `{` on `loop`'s line, where the keyword wants it,

@@ -2163,15 +2163,13 @@ pub struct Divergence {
 /// | Return sites agree on | Exit |
 /// | --- | --- |
 /// | the axis is untouched on every path | `Preserve` |
-/// | the same width on every path, at least one touched | `Fixed(w)` |
+/// | the same known width at every return, some untouched | `Preserve` |
+/// | the same known width at every return, all touched | `Fixed(w)` |
 /// | different widths on different paths | a divergence, reported |
 /// | anything else | `Unknown`, and callers fall back to preserving |
 ///
-/// `Preserve` comes from an *untouched* axis rather than from comparing
-/// values. Deriving it by comparison would make every uncoloured function
-/// exit `Unknown` — its entry state is unknown, so its return state is too —
-/// which then warns about the most ordinary shape in the language and pushes
-/// its callers into needless bridges.
+/// An untouched axis preserves even an unknown entry width. Check that
+/// case before comparing the widths at the reachable returns.
 pub fn classify_exit(analysis: &WidthAnalysis) -> ExitClassification {
     let mut exit = ExitContract::default();
     let mut divergent = Vec::new();
@@ -2265,11 +2263,11 @@ fn classify_axis(axis: Axis, sites: &[ReturnSite], divergent: &mut Vec<Divergenc
             None => fixed = Some((width, site.span)),
         }
     }
-    // At least one path touched the axis, so an untouched one alongside a
-    // fixed one is not `Fixed` — the width a caller sees would depend on
-    // which path ran.
+    // All returns agree. An untouched return proves that the common width
+    // is the entry width. The optimizer must keep the caller's width live
+    // across that path.
     if sites.iter().any(|site| !axis.touched(site)) {
-        return AxisExit::Unknown;
+        return AxisExit::Preserve;
     }
     fixed.map_or(AxisExit::Unknown, |(width, _)| AxisExit::Fixed(width))
 }

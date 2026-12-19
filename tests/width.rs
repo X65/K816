@@ -1006,6 +1006,34 @@ func helper @a8 @i16 {
 }
 
 #[test]
+fn a_return_that_restores_the_entry_widths_agrees_with_an_early_return() {
+    let source = "\
+func dispatch @a8 @i16 {
+    call helper
+    if z { return }
+    @a16
+    lda #$1234
+    @a8 @i16
+}
+
+func helper @a8 @i16 {
+    clc
+}
+";
+    assert_eq!(codes(&text_warnings(source)), Vec::<&str>::new());
+    assert_eq!(
+        exit_of(source, "dispatch"),
+        (AxisExit::Preserve, AxisExit::Preserve)
+    );
+}
+
+#[test]
+fn an_early_return_and_a_wider_return_still_diverge() {
+    let source = "func f @a8 {\n    if z { return }\n    rep #$20\n}\n";
+    assert_eq!(codes(&text_warnings(source)), ["K816-E0119"]);
+}
+
+#[test]
 fn a_managed_call_cannot_fix_the_widths_of_an_unknown_early_return() {
     let source = "\
 func dispatch {

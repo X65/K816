@@ -645,7 +645,7 @@ impl ModeState {
 pub enum AxisExit {
     /// Every reachable return leaves this axis at the same width.
     Fixed(RegisterWidth),
-    /// The axis is untouched on every path, so it exits as it entered.
+    /// The axis exits as it entered, even if some paths restore it.
     Preserve,
     /// Not classifiable. `doc/register-width-aware-syntax.md` requires
     /// callers to treat this as [`Self::Preserve`]; the callee is warned

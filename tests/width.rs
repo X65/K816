@@ -986,6 +986,40 @@ fn a_body_that_sets_one_axis_fixes_it_and_preserves_the_other() {
     );
 }
 
+#[test]
+fn an_early_return_and_a_managed_call_preserve_both_widths() {
+    let source = "\
+func dispatch @a8 @i16 {
+    if z { return }
+    call helper
+}
+
+func helper @a8 @i16 {
+    clc
+}
+";
+    assert_eq!(codes(&text_warnings(source)), Vec::<&str>::new());
+    assert_eq!(
+        exit_of(source, "dispatch"),
+        (AxisExit::Preserve, AxisExit::Preserve)
+    );
+}
+
+#[test]
+fn a_managed_call_cannot_fix_the_widths_of_an_unknown_early_return() {
+    let source = "\
+func dispatch {
+    if z { return }
+    call helper
+}
+
+func helper @a8 @i16 {
+    clc
+}
+";
+    assert_eq!(codes(&text_warnings(source)), ["K816-W0124", "K816-W0124"]);
+}
+
 /// Two reachable returns at different fixed widths is a hard error at the
 /// callee: a caller has one tracked width, so it cannot follow both paths.
 /// The `Unknown ⇒ Preserve` rule never silently masks this.

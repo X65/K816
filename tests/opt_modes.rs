@@ -326,6 +326,39 @@ fn a_call_bridge_goes_only_where_the_axis_is_observed_nowhere() {
     );
 }
 
+/// The call inside dispatch emits no SEP. The store still depends on the
+/// caller narrowing the accumulator before it calls dispatch.
+#[test]
+fn a_call_at_the_current_width_keeps_the_callers_mode_change_live() {
+    let source = "\
+func caller @a16 {
+    @a8
+    call dispatch
+    lda #$12
+    sta $1000
+}
+
+func dispatch @a8 {
+    call helper
+}
+
+func helper @a8 {
+    clc
+}
+";
+    let (model, program, _) = optimized(source);
+    assert_eq!(
+        instructions(&program, &model, "caller"),
+        vec![
+            (Mnemonic::Sep, Some(0x20)),
+            (Mnemonic::Jsr, None),
+            (Mnemonic::Lda, Some(0x12)),
+            (Mnemonic::Sta, None),
+            (Mnemonic::Rts, None),
+        ]
+    );
+}
+
 /// The workspace, not the unit, is what "observed nowhere" is a claim about.
 ///
 /// Unit A is the quiet program above, one function short: its callee lives in

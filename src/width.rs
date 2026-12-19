@@ -1721,17 +1721,17 @@ fn apply(
                     observes: WidthNeeds::opaque(),
                 });
             let mut fact = incoming;
-            // A managed call establishes the callee's entry contract first;
-            // the exit then applies to the state the callee actually started
-            // from.
+            // A managed call touches only the axes that need a bridge.
+            // Where the width already agrees, no REP or SEP runs and the
+            // callee still depends on the width its caller established.
             if bridged {
                 if let Some(width) = contract.entry.a {
+                    fact.touched.a |= fact.mode.a != AxisState::Known(width);
                     fact.mode.a = AxisState::Known(width);
-                    fact.touched.a = true;
                 }
                 if let Some(width) = contract.entry.i {
+                    fact.touched.i |= fact.mode.i != AxisState::Known(width);
                     fact.mode.i = AxisState::Known(width);
-                    fact.touched.i = true;
                 }
             }
             // The exit contract describes the emulation flag too, so a

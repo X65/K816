@@ -116,8 +116,7 @@ pub struct WidthAnalysis {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReturnSite {
     pub state: ModeState,
-    /// Whether each axis may differ from its value at function entry, which
-    /// is what separates `Preserve` from `Unknown`.
+    /// Which paths changed each axis before reaching this return.
     pub touched: Touched,
     pub span: Span,
 }
@@ -178,16 +177,26 @@ pub enum BridgeAnchor {
     TakenEdge,
 }
 
-/// The per-axis "may differ from the value at function entry" bit that
-/// separates `Preserve` from `Unknown` in exit classification.
-///
-/// Without it a function with no declared contract whose body never touches
-/// the accumulator would exit `Unknown` — its entry state is unknown, so its
-/// return state is too — when the honest answer is `Preserve`.
+/// Which incoming paths have established a register width independently of entry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TouchedPaths {
+    #[default]
+    None,
+    Some,
+    All,
+}
+
+impl TouchedPaths {
+    fn join(self, other: Self) -> Self {
+        if self == other { self } else { Self::Some }
+    }
+}
+
+/// Width changes on reachable paths, tracked separately for each register.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Touched {
-    pub a: bool,
-    pub i: bool,
+    pub a: TouchedPaths,
+    pub i: TouchedPaths,
     /// Some path executed an `XCE`.
     ///
     /// What separates a callee that leaves the emulation flag alone — the
@@ -199,8 +208,8 @@ pub struct Touched {
 impl Touched {
     fn join(self, other: Self) -> Self {
         Self {
-            a: self.a || other.a,
-            i: self.i || other.i,
+            a: self.a.join(other.a),
+            i: self.i.join(other.i),
             e: self.e || other.e,
         }
     }
@@ -231,6 +240,21 @@ impl Fact {
         }
     }
 
+    fn bridge(&mut self, axes: WidthContract) {
+        if let Some(width) = axes.a
+            && self.mode.a != AxisState::Known(width)
+        {
+            self.mode.a = AxisState::Known(width);
+            self.touched.a = TouchedPaths::All;
+        }
+        if let Some(width) = axes.i
+            && self.mode.i != AxisState::Known(width)
+        {
+            self.mode.i = AxisState::Known(width);
+            self.touched.i = TouchedPaths::All;
+        }
+    }
+
     fn is_bottom(self) -> bool {
         self.mode.is_bottom()
     }
@@ -246,8 +270,8 @@ fn opaque_arrival() -> Fact {
             e: EmulationState::Unknown,
         },
         touched: Touched {
-            a: true,
-            i: true,
+            a: TouchedPaths::All,
+            i: TouchedPaths::All,
             e: true,
         },
     }
@@ -276,7 +300,7 @@ enum Transfer {
         axes: WidthContract,
     },
     /// Restore the axes a width block changed to the fact at its entry node,
-    /// the touched bit included: a block that widens and restores leaves the
+    /// its path history included: a block that widens and restores leaves the
     /// axis exactly as it found it.
     Restore { enter: usize, axes: WidthContract },
     /// A call, whose callee's exit contract advances the tracker.
@@ -364,7 +388,7 @@ struct Node {
 ///
 /// It is spelled as the restore a scoped width block already uses, against
 /// node 0, because node 0's incoming fact is the function's entry state and
-/// the restore carries the touched bits with it. The widths named in `axes`
+/// the restore carries the width-change history with it. The widths named in `axes`
 /// are irrelevant — only *which axes* are restored is read — so they say
 /// "both".
 fn restores_the_interrupted_state() -> Transfer {
@@ -1683,14 +1707,7 @@ fn apply(
             {
                 fact.mode.e = EmulationState::Native;
             }
-            if let Some(width) = axes.a {
-                fact.mode.a = AxisState::Known(width);
-                fact.touched.a = true;
-            }
-            if let Some(width) = axes.i {
-                fact.mode.i = AxisState::Known(width);
-                fact.touched.i = true;
-            }
+            fact.bridge(axes);
             fact
         }
         Transfer::Restore { enter, axes } => {
@@ -1725,14 +1742,7 @@ fn apply(
             // Where the width already agrees, a preserving callee still
             // depends on the width its caller established.
             if bridged {
-                if let Some(width) = contract.entry.a {
-                    fact.touched.a |= fact.mode.a != AxisState::Known(width);
-                    fact.mode.a = AxisState::Known(width);
-                }
-                if let Some(width) = contract.entry.i {
-                    fact.touched.i |= fact.mode.i != AxisState::Known(width);
-                    fact.mode.i = AxisState::Known(width);
-                }
+                fact.bridge(contract.entry);
             }
             // The exit contract describes the emulation flag too, so a
             // callee that runs `clc; xce` no longer leaves the caller
@@ -1741,8 +1751,12 @@ fn apply(
             // rule lives: `Native` survives an unseen call and `Emulation`
             // does not.
             fact.mode = contract.exit.apply(fact.mode);
-            fact.touched.a |= matches!(contract.exit.a, AxisExit::Fixed(_));
-            fact.touched.i |= matches!(contract.exit.i, AxisExit::Fixed(_));
+            if matches!(contract.exit.a, AxisExit::Fixed(_)) {
+                fact.touched.a = TouchedPaths::All;
+            }
+            if matches!(contract.exit.i, AxisExit::Fixed(_)) {
+                fact.touched.i = TouchedPaths::All;
+            }
             fact.touched.e |= contract.exit.e != EmulationExit::Preserve;
             fact
         }
@@ -1770,12 +1784,16 @@ fn apply_effect(incoming: Fact, effect: WidthEffect, exchanges_emulation: bool) 
     match effect {
         WidthEffect::Unchanged => {}
         WidthEffect::Known { a, i } => {
-            fact.touched.a |= a.is_some();
-            fact.touched.i |= i.is_some();
+            if a.is_some() {
+                fact.touched.a = TouchedPaths::All;
+            }
+            if i.is_some() {
+                fact.touched.i = TouchedPaths::All;
+            }
         }
         WidthEffect::Unknown => {
-            fact.touched.a = true;
-            fact.touched.i = true;
+            fact.touched.a = TouchedPaths::All;
+            fact.touched.i = TouchedPaths::All;
         }
     }
     fact.touched.e |= exchanges_emulation;
@@ -2123,7 +2141,7 @@ impl Axis {
         }
     }
 
-    fn touched(self, site: &ReturnSite) -> bool {
+    fn touched(self, site: &ReturnSite) -> TouchedPaths {
         match self {
             Self::Accumulator => site.touched.a,
             Self::Index => site.touched.i,
@@ -2163,7 +2181,8 @@ pub struct Divergence {
 /// | Return sites agree on | Exit |
 /// | --- | --- |
 /// | the axis is untouched on every path | `Preserve` |
-/// | the same width on every path, at least one touched | `Fixed(w)` |
+/// | the same known width, some path untouched | `Preserve` |
+/// | the same known width, every path touched | `Fixed(w)` |
 /// | different widths on different paths | a divergence, reported |
 /// | anything else | `Unknown`, and callers fall back to preserving |
 ///
@@ -2240,7 +2259,10 @@ fn classify_axis(axis: Axis, sites: &[ReturnSite], divergent: &mut Vec<Divergenc
     if sites.is_empty() {
         return AxisExit::Preserve;
     }
-    if sites.iter().all(|site| !axis.touched(site)) {
+    if sites
+        .iter()
+        .all(|site| axis.touched(site) == TouchedPaths::None)
+    {
         return AxisExit::Preserve;
     }
     let mut fixed: Option<(RegisterWidth, Span)> = None;
@@ -2265,11 +2287,14 @@ fn classify_axis(axis: Axis, sites: &[ReturnSite], divergent: &mut Vec<Divergenc
             None => fixed = Some((width, site.span)),
         }
     }
-    // Every return is at one known width, so it is `Fixed` even where some
-    // path never touched the axis: an untouched path is at its entry width,
-    // which is known only because the entry pins it, and a caller is bridged
-    // to that width before the call. An entry that pins nothing leaves an
-    // untouched path unknown, which the loop above has already refused.
+    // All returns agree, but a path that relies on the entry width still
+    // needs the caller's setup, even if it joined another path before returning.
+    if sites
+        .iter()
+        .any(|site| axis.touched(site) != TouchedPaths::All)
+    {
+        return AxisExit::Preserve;
+    }
     fixed.map_or(AxisExit::Unknown, |(width, _)| AxisExit::Fixed(width))
 }
 

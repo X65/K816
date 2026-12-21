@@ -318,6 +318,47 @@ func main @a8 @i8 {
     );
 }
 
+fn assert_conditional_width_restore_keeps_caller_rep(branch: &str) {
+    let source = format!(
+        "func leaf @a16 @i16 {{ nop }}
+func wrapper @a16 @i16 {{
+    call leaf
+    {branch}
+}}
+func main @a8 @i8 {{
+    @a16 @i16
+    call wrapper
+    lda #$1234
+    ldx #$5678
+}}"
+    );
+    let (model, program, _) = optimized(&source);
+    assert_eq!(
+        instructions(&program, &model, "main"),
+        vec![
+            (Mnemonic::Rep, Some(0x30)),
+            (Mnemonic::Jsr, None),
+            (Mnemonic::Lda, Some(0x1234)),
+            (Mnemonic::Ldx, Some(0x5678)),
+            (Mnemonic::Rts, None),
+        ]
+    );
+}
+
+#[test]
+fn an_untouched_early_return_keeps_caller_width_setup_live() {
+    assert_conditional_width_restore_keeps_caller_rep(
+        "if z { return }\n    @a8 @i8\n    nop\n    @a16 @i16",
+    );
+}
+
+#[test]
+fn an_untouched_path_to_a_shared_return_keeps_caller_width_setup_live() {
+    assert_conditional_width_restore_keeps_caller_rep(
+        "if z {\n        @a8 @i8\n        nop\n        @a16 @i16\n    }",
+    );
+}
+
 /// **Guard three.** A call bridge satisfies a callee's published entry
 /// contract, which the whole program was compiled against, so it goes only
 /// when the axis is observed nowhere at all.

@@ -986,13 +986,8 @@ fn a_body_that_sets_one_axis_fixes_it_and_preserves_the_other() {
     );
 }
 
-/// A return that never touched the axis is at the entry width, and where the
-/// entry pins that width it is as known as any other: a caller is bridged to
-/// it before the call. So a path that changes the width and sets it back
-/// before returning, beside one that leaves it alone, is `Fixed` and not
-/// `K816-W0124` — the scheduler's `if a?#… == | a?#… == { @a16 … return }`
-/// inside an `@a8` block warned. An entry that pins nothing still leaves the
-/// untouched path unknown, and still warns.
+/// An untouched path needs the caller's width setup even if another path
+/// explicitly restores that same width. An unknown return still warns.
 #[test]
 fn an_untouched_return_at_a_pinned_entry_width_is_that_width() {
     for source in [
@@ -1003,7 +998,7 @@ fn an_untouched_return_at_a_pinned_entry_width_is_that_width() {
         assert_eq!(codes(&diagnostics), Vec::<&str>::new(), "{source}");
         assert_eq!(
             exit_of(source, "f"),
-            (AxisExit::Fixed(RegisterWidth::W16), AxisExit::Preserve),
+            (AxisExit::Preserve, AxisExit::Preserve),
             "{source}"
         );
     }

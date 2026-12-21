@@ -354,7 +354,7 @@ shapes:
 
 | Inferred form | Meaning                                              |
 |---------------|------------------------------------------------------|
-| `Fixed(@aN)`  | All reachable returns exit at the same fixed width.  |
+| `Fixed(@aN)`  | Every returning path establishes the same known width independently of entry.  |
 | `Preserve`    | Every return exits at the same width it entered.     |
 | `Unknown`     | Cannot be classified as `Fixed` or `Preserve`.       |
 

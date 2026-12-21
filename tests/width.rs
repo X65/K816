@@ -1171,6 +1171,26 @@ func main @a8 {
     assert_eq!(before(text, "main", 1).0, known(RegisterWidth::W16));
 }
 
+/// The first call widens only the accumulator. The second needs no bridge
+/// and must retain the first call's change while leaving the index untouched.
+#[test]
+fn managed_calls_fix_only_the_widths_their_bridges_establish() {
+    let source = "\
+func leaf @a16 @i16 {
+    nop
+}
+
+func wrapper @a8 @i16 {
+    call leaf
+    call leaf
+}
+";
+    assert_eq!(
+        exit_of(source, "wrapper"),
+        (AxisExit::Fixed(RegisterWidth::W16), AxisExit::Preserve)
+    );
+}
+
 /// A native `jsr` is the escape hatch: no bridge, and the mismatch it leaves
 /// is reported rather than silently repaired.
 #[test]

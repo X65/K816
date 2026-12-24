@@ -586,7 +586,8 @@ impl InstructionSpec {
             },
             OperandWidth::BankPair => 2,
             OperandWidth::Displacement => match self.mode {
-                AddressingMode::RelativeLong => 2,
+                // PER is a stack operation with the same 16-bit displacement as BRL.
+                AddressingMode::RelativeLong | AddressingMode::Stack => 2,
                 _ => 1,
             },
         }
@@ -1142,19 +1143,6 @@ mod tests {
         // A long address is three bytes of operand.
         let long = spec(Mnemonic::Lda, AddressingMode::AbsoluteLong).expect("lda long");
         assert_eq!(long.encoded_length(), 4);
-        // A relative branch is one byte of displacement; the long one is two.
-        assert_eq!(
-            spec(Mnemonic::Bcc, AddressingMode::Relative)
-                .expect("bcc")
-                .encoded_length(),
-            2
-        );
-        assert_eq!(
-            spec(Mnemonic::Brl, AddressingMode::RelativeLong)
-                .expect("brl")
-                .encoded_length(),
-            3
-        );
     }
 
     #[test]
@@ -1267,12 +1255,20 @@ mod tests {
     /// placement.
     #[test]
     fn relative_targets_are_displacements_ca65_computes() {
-        for (mnemonic, mode) in [
-            (Mnemonic::Bcc, AddressingMode::Relative),
-            (Mnemonic::Brl, AddressingMode::RelativeLong),
-            (Mnemonic::Per, AddressingMode::Stack),
+        for (mnemonic, mode, length) in [
+            (Mnemonic::Bcc, AddressingMode::Relative, 2),
+            (Mnemonic::Brl, AddressingMode::RelativeLong, 3),
+            (Mnemonic::Per, AddressingMode::Stack, 3),
         ] {
             let spec = spec(mnemonic, mode).unwrap();
+            assert_eq!(spec.encoded_length(), length, "{mnemonic:?}");
+            for width in [RegisterWidth::W8, RegisterWidth::W16] {
+                assert_eq!(
+                    spec.encoded_length_at(Some(width), Some(width)),
+                    length,
+                    "{mnemonic:?}"
+                );
+            }
             assert_eq!(spec.operand.form, OperandForm::Address, "{mnemonic:?}");
             assert_eq!(
                 spec.operand.width,
